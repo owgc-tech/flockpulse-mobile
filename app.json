@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "flockpulse-mobile",
+    "name": "FlockPulse",
     "slug": "flockpulse-mobile",
     "scheme": "flockpulse",
     "version": "1.0.0",
@@ -27,7 +27,12 @@
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
       ],
-      "blockedPermissions": ["android.permission.SCHEDULE_EXACT_ALARM"],
+      "blockedPermissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "package": "com.jwpunzalan.flockpulsemobile"
     },
     "web": {

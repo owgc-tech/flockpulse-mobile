@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { Image, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
-import * as Updates from "expo-updates";
 import { LoginForm } from "@/src/features/auth/components/LoginForm";
 import { consumeSessionExpiredNotice, SESSION_EXPIRED_MESSAGE } from "@/src/features/auth/sessionExpiredNotice";
 import { getAssuranceLevel, hasEnrolledTotpFactor, signInWithPassword } from "@/src/features/auth/services/auth.service";
@@ -68,10 +67,6 @@ export default function LoginScreen() {
           <Text style={[styles.notice, themed.notice]}>{SESSION_EXPIRED_MESSAGE}</Text>
         )}
         <LoginForm onSubmit={isNavigating ? async () => {} : handleSubmit} />
-        {/* TEMP DIAGNOSTIC — remove before release: surfaces active OTA update + API target for field debugging */}
-        <Text style={[styles.diagnostic, themed.poweredBy]}>
-          Update: {Updates.updateId ?? "embedded"} | API: {process.env.EXPO_PUBLIC_API_BASE_URL}
-        </Text>
       </View>
     </KeyboardAvoidingView>
   );
@@ -100,12 +95,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: "center",
     marginBottom: 16,
-  },
-  diagnostic: {
-    position: "absolute",
-    bottom: 12,
-    fontSize: 10,
-    textAlign: "center",
   },
   logo: {
     // FlockPulseLogo2_AP5.png is a square/stacked mark (measured source: 2000x2000,
