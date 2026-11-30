@@ -13,6 +13,10 @@ import {
 } from "@/src/features/auth/services/biometricTrust.service";
 import { AcceptanceScreen } from "@/src/features/legal/components/AcceptanceScreen";
 import { fetchAcceptanceRequired } from "@/src/features/legal/acceptance.service";
+import { CommunityPausedScreen } from "@/src/features/billing/components/CommunityPausedScreen";
+import { fetchBillingState } from "@/src/features/billing/billing.service";
+import { subscribeToBillingLocked } from "@/src/features/billing/billingLockedSignal";
+import type { BillingState } from "@/src/features/billing/billingState";
 import { CommunityBanner } from "@/src/features/tenant/components/CommunityBanner";
 import {
   consumePendingNotificationResponse,
@@ -103,6 +107,11 @@ export default function AppLayout() {
   // with the user it was made for. Checked once per app session per user
   // (a token refresh keeps the same user id, so it never re-runs).
   const [acceptance, setAcceptance] = useState<{ userId: string; status: "required" | "clear" } | null>(null);
+  // FP-274: the community's billing state for this user (checked in parallel
+  // with the acceptance check), and which user already tapped "Continue to
+  // FlockPulse" on the READ_ONLY paused screen this app session.
+  const [billing, setBilling] = useState<{ userId: string; state: BillingState } | null>(null);
+  const [continuedUserId, setContinuedUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (isLoading) {
@@ -112,6 +121,10 @@ export default function AppLayout() {
 
     if (!session) {
       readyUserIdRef.current = null;
+      // FP-274: a new sign-in must re-check billing and show the paused
+      // screen again, rather than reuse the previous session's answer.
+      setBilling(null);
+      setContinuedUserId(null);
       setGate({ phase: "redirect", href: "/(auth)/login" });
       return;
     }
@@ -223,6 +236,34 @@ export default function AppLayout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readyUserId]);
 
+  // FP-274: same pattern, run in parallel with the acceptance check so launch
+  // is no slower. The service never throws (an older server or a network
+  // problem means FULL), so a failed check can never lock anyone out. A
+  // LOCKED answer already received (from the signal below) is never
+  // downgraded by a slower status response.
+  useEffect(() => {
+    if (!readyUserId) return;
+    if (billing?.userId === readyUserId) return;
+    let cancelled = false;
+    fetchBillingState().then((state) => {
+      if (cancelled) return;
+      setBilling((prev) =>
+        prev?.userId === readyUserId && prev.state === "LOCKED" ? prev : { userId: readyUserId, state },
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readyUserId]);
+
+  // FP-274: any request refused with 403 BILLING_LOCKED (api.ts) means the
+  // community became LOCKED while the app was open.
+  useEffect(() => {
+    if (!readyUserId) return;
+    return subscribeToBillingLocked(() => setBilling({ userId: readyUserId, state: "LOCKED" }));
+  }, [readyUserId]);
+
   if (gate.phase === "loading") {
     return (
       <View style={[styles.center, themed.center]}>
@@ -260,7 +301,9 @@ export default function AppLayout() {
   // FP-254: keep the existing loading state while the acceptance check is in
   // flight, then show the one-time screen instead of the app if required.
   // Client-side gate only; the server does not block API calls.
-  if (!readyUserId || acceptance?.userId !== readyUserId) {
+  // FP-274: the spinner now waits for BOTH the acceptance and billing answers
+  // for this user.
+  if (!readyUserId || acceptance?.userId !== readyUserId || billing?.userId !== readyUserId) {
     return (
       <View style={[styles.center, themed.center]}>
         <ActivityIndicator />
@@ -270,6 +313,22 @@ export default function AppLayout() {
 
   if (acceptance.status === "required") {
     return <AcceptanceScreen onAccepted={() => setAcceptance({ userId: readyUserId, status: "clear" })} />;
+  }
+
+  // FP-274: paused community. LOCKED can only sign out; READ_ONLY continues
+  // into the app once per app session. FULL and GRACE show nothing new.
+  if (billing.state === "LOCKED") {
+    return <CommunityPausedScreen variant="LOCKED" onContinue={() => {}} onSignOut={signOut} />;
+  }
+
+  if (billing.state === "READ_ONLY" && continuedUserId !== readyUserId) {
+    return (
+      <CommunityPausedScreen
+        variant="READ_ONLY"
+        onContinue={() => setContinuedUserId(readyUserId)}
+        onSignOut={signOut}
+      />
+    );
   }
 
   // A Stack wrapping the (tabs) group (My Events / Confirmations) plus
