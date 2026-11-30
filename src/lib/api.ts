@@ -1,4 +1,5 @@
 import { supabase } from "@/src/lib/supabase";
+import { notifyBillingLocked } from "@/src/features/billing/billingLockedSignal";
 import {
   expireSession,
   isSessionExpiring,
@@ -198,6 +199,10 @@ async function request<T>(path: string, init: RequestInit | undefined, isRetry: 
       // out; surface the same friendly message FP-206 uses (Try Again).
       throw timeoutError();
     }
+
+    // FP-274: a community that became LOCKED while the app was open. Matched
+    // by code (not status alone) and still thrown as the same ApiError below.
+    if (response.status === 403 && code === "BILLING_LOCKED") notifyBillingLocked();
 
     throw new ApiError(
       code,

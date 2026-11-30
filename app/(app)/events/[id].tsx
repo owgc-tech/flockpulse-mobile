@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -23,6 +23,12 @@ import {
   submitRsvp,
 } from "@/src/features/events/services/events.service";
 import { notifyEventsRefreshed } from "@/src/features/events/eventListRefreshSignal";
+import {
+  classifyEventLoadError,
+  EVENT_FORBIDDEN_MESSAGE,
+  EVENT_NOT_FOUND_MESSAGE,
+  type EventLoadFailure,
+} from "@/src/features/events/eventLoadError";
 import { notifyEventViewed } from "@/src/features/events/eventViewedSignal";
 import { EventIndicatorBanners } from "@/src/features/events/components/EventIndicatorBanners";
 import {
@@ -234,6 +240,11 @@ export default function EventDetailScreen() {
     setModifiedLabels((prev) => (prev && prev.join("\u0000") === next.join("\u0000") ? prev : next));
   }, [event?.is_modified, event?.modified_fields]);
   const [parseError, setParseError] = useState(false);
+  // FP-244: why the event could not be loaded, so the screen can say so
+  // instead of sitting on "Loading…" forever. null = no failure (yet).
+  const [loadFailure, setLoadFailure] = useState<EventLoadFailure | null>(null);
+  const eventRef = useRef<ScreenEvent | null>(null);
+  eventRef.current = event;
   const [myProfileId, setMyProfileId] = useState<string | null>(null);
   const [formationTalk, setFormationTalk] = useState<EventReminderFormation | null>(null);
   const [meetingResource, setMeetingResource] = useState<MeetingResource | null>(null);
@@ -334,40 +345,60 @@ export default function EventDetailScreen() {
   // rsvp_status/rsvp_reason (only /api/events/mine does), so spreading it
   // over the previous state can't clobber those fields even though it runs
   // after the initial parse.
+  // FP-244: a refused (403 FORBIDDEN_SCOPE) or gone (404) event clears what is
+  // shown so stale details never remain, and shows a friendly message. Any
+  // other failure only shows a message (with Try Again) while there is nothing
+  // on screen yet; with an event already shown it stays a console warning.
+  const handleEventLoadError = useCallback((err: unknown) => {
+    const kind = classifyEventLoadError(err);
+    if (kind === "forbidden" || kind === "not-found") {
+      setEvent(null);
+      setLoadFailure(kind);
+    } else if (!eventRef.current) {
+      setLoadFailure("retry");
+    }
+  }, []);
+
+  const loadEvent = useCallback(() => {
+    if (!params.id) return;
+    getEventById(params.id)
+      .then((fresh) => {
+        // DIP-FP-161-5-my-tasks-tab: previously this only ever merged
+        // onto an already-known event (prev truthy), since every caller
+        // used to pass a full MyEvent-shaped `event` param. My Tasks
+        // doesn't have one to pass, so `prev` can now legitimately start
+        // null — in that case, build ScreenEvent state directly from the
+        // fetch. getEventById's EventDetail response doesn't carry
+        // rsvp_status/rsvp_reason (only /api/events/mine's list response
+        // does — see EventDetail's own doc comment), so those default to
+        // null here; a real value only ever arrives via the list-screen
+        // merge path.
+        // DIP-FP-223-mobile-adj-2: is_attendee no longer needs a fallback
+        // default here — web's PR #211 (FP-223-web-adj-3) made
+        // getEventById actually compute and return it for real, so `fresh`
+        // already carries the caller's authoritative value.
+        setEvent((prev) => (prev ? { ...prev, ...fresh } : { ...fresh, rsvp_status: null, rsvp_reason: null }));
+        setLoadFailure(null);
+        // FP-222-mobile: once per load, only after a SUCCESSFUL fetch. The flags
+        // in `fresh` above are the state before this view is recorded.
+        recordViewFireAndForget(params.id, fresh.version);
+      })
+      .catch((err) => {
+        console.warn("Failed to fresh-fetch event:", err);
+        handleEventLoadError(err);
+      });
+    loadTaskAssignmentRows(params.id)
+      .then(setTaskAssignmentRows)
+      .catch((err) => {
+        console.warn("Failed to load task assignments:", err);
+        setTaskAssignmentRows([]);
+      });
+  }, [params.id, loadTaskAssignmentRows, handleEventLoadError]);
+
   useFocusEffect(
     useCallback(() => {
-      if (!params.id) return;
-      getEventById(params.id)
-        .then((fresh) => {
-          // DIP-FP-161-5-my-tasks-tab: previously this only ever merged
-          // onto an already-known event (prev truthy), since every caller
-          // used to pass a full MyEvent-shaped `event` param. My Tasks
-          // doesn't have one to pass, so `prev` can now legitimately start
-          // null — in that case, build ScreenEvent state directly from the
-          // fetch. getEventById's EventDetail response doesn't carry
-          // rsvp_status/rsvp_reason (only /api/events/mine's list response
-          // does — see EventDetail's own doc comment), so those default to
-          // null here; a real value only ever arrives via the list-screen
-          // merge path.
-          // DIP-FP-223-mobile-adj-2: is_attendee no longer needs a fallback
-          // default here — web's PR #211 (FP-223-web-adj-3) made
-          // getEventById actually compute and return it for real, so `fresh`
-          // already carries the caller's authoritative value.
-          setEvent((prev) => (prev ? { ...prev, ...fresh } : { ...fresh, rsvp_status: null, rsvp_reason: null }));
-          // FP-222-mobile: once per load, only after a SUCCESSFUL fetch. The flags
-          // in `fresh` above are the state before this view is recorded.
-          recordViewFireAndForget(params.id, fresh.version);
-        })
-        .catch((err) => {
-          console.warn("Failed to fresh-fetch event:", err);
-        });
-      loadTaskAssignmentRows(params.id)
-        .then(setTaskAssignmentRows)
-        .catch((err) => {
-          console.warn("Failed to load task assignments:", err);
-          setTaskAssignmentRows([]);
-        });
-    }, [params.id, loadTaskAssignmentRows])
+      loadEvent();
+    }, [loadEvent])
   );
 
   // Formation Talk / Meeting Resource are two independent lookups —
@@ -423,9 +454,11 @@ export default function EventDetailScreen() {
     try {
       const fresh = await getEventById(params.id);
       setEvent((prev) => (prev ? { ...prev, ...fresh } : prev));
+      setLoadFailure(null);
       recordViewFireAndForget(params.id, fresh.version);
     } catch (err) {
       console.warn("Failed to refresh event:", err);
+      handleEventLoadError(err);
     }
     try {
       setTaskAssignmentRows(await loadTaskAssignmentRows(params.id));
@@ -434,7 +467,37 @@ export default function EventDetailScreen() {
     }
     setIsRefreshing(false);
     setRosterRefreshTrigger((t) => t + 1);
-  }, [params.id, loadTaskAssignmentRows]);
+  }, [params.id, loadTaskAssignmentRows, handleEventLoadError]);
+
+  if (loadFailure) {
+    return (
+      <View style={[styles.center, themed.center]}>
+        <Pressable onPress={() => router.back()} style={styles.backLink} testID="back-link">
+          <Text style={[styles.backLinkText, themed.backLinkText]}>‹ Back</Text>
+        </Pressable>
+        <Text style={[styles.error, themed.error]} testID="event-load-failure">
+          {loadFailure === "forbidden"
+            ? EVENT_FORBIDDEN_MESSAGE
+            : loadFailure === "not-found"
+              ? EVENT_NOT_FOUND_MESSAGE
+              : "We couldn't load this event. Please try again."}
+        </Text>
+        {loadFailure === "retry" ? (
+          <Pressable
+            onPress={() => {
+              setLoadFailure(null);
+              loadEvent();
+            }}
+            style={styles.retryButton}
+            accessibilityRole="button"
+            testID="event-load-retry"
+          >
+            <Text style={[styles.backLinkText, themed.backLinkText]}>Try Again</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
 
   if (parseError || !event) {
     return (
@@ -1028,6 +1091,11 @@ const styles = StyleSheet.create({
     color: "#2563eb",
     fontSize: 15,
     fontWeight: "600",
+  },
+  retryButton: {
+    minHeight: 44,
+    justifyContent: "center",
+    marginTop: 12,
   },
   editButton: {
     paddingHorizontal: 14,
