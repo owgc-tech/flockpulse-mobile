@@ -3,7 +3,7 @@
  * screen. No React or Expo imports, so a plain tsx script can exercise them.
  */
 
-export type LegalPage = "terms" | "privacy";
+export type LegalPage = "terms" | "privacy" | "support";
 
 export const ACCEPTANCE_PATH = "/api/members/me/acceptance";
 

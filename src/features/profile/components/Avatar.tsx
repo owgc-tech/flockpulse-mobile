@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { signOut } from "@/src/features/auth/services/auth.service";
 import { fetchMyProfile } from "@/src/features/members/services/myProfile.service";
 import type { MyProfile } from "@/src/features/members/types";
+import { ProfileLegalLinks } from "./ProfileLegalLinks";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 
@@ -145,6 +146,9 @@ export function Avatar() {
               </View>
             </>
           )}
+          {/* FP-185: outside the `!profile` branch on purpose, so the links
+              stay reachable while the profile loads or if it failed to load. */}
+          <ProfileLegalLinks />
         </View>
       </Modal>
     </>
