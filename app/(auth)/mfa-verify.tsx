@@ -1,13 +1,20 @@
-import { useMemo } from "react";
-import { KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { MfaVerifyForm } from "@/src/features/auth/components/MfaVerifyForm";
-import { getTotpFactorId, verifyTotpChallenge } from "@/src/features/auth/services/auth.service";
+import {
+  forceLocalSignOut,
+  getAssuranceLevel,
+  getTotpFactorId,
+  hasEnrolledTotpFactor,
+  verifyTotpChallenge,
+} from "@/src/features/auth/services/auth.service";
 import {
   isBiometricHardwareAvailable,
   markDeviceTrusted,
   markJustAuthenticated,
 } from "@/src/features/auth/services/biometricTrust.service";
+import { cancelMfaAndLeave, decideMfaScreen } from "@/src/features/auth/services/mfaCancel";
 import { supabase } from "@/src/lib/supabase";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
@@ -19,12 +26,54 @@ function getThemedStyles(colors: ThemeColors) {
   return StyleSheet.create({
     container: { backgroundColor: colors.background },
     title: { color: colors.text },
+    cancelText: { color: colors.accent },
   });
 }
 
 export default function MfaVerifyScreen() {
   const colors = useThemeColors();
   const themed = useMemo(() => getThemedStyles(colors), [colors]);
+  const [isLeaving, setIsLeaving] = useState(false);
+
+  // FP-290: re-check the account's factors once when this screen opens, so a
+  // factor removed on the server sends the member to setup instead of asking
+  // for a code that no longer exists. Never shows an error: any failure just
+  // leaves the member on this screen.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const decision = await decideMfaScreen({
+          refreshSession: async () => {
+            await supabase.auth.refreshSession();
+          },
+          getAssuranceLevel,
+          hasEnrolledTotpFactor,
+        });
+        if (cancelled) return;
+        if (decision === "enroll") router.replace("/(auth)/mfa-enroll");
+        else if (decision === "app") router.replace("/(app)");
+      } catch {
+        // stay on this screen
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // FP-290: leave without a code. forceLocalSignOut never throws; the helper
+  // goes to login even if it somehow did.
+  const handleCancel = async () => {
+    if (isLeaving) return;
+    setIsLeaving(true);
+    await cancelMfaAndLeave({
+      signOut: forceLocalSignOut,
+      goToLogin: () => router.replace("/(auth)/login"),
+    });
+    setIsLeaving(false);
+  };
+
   const handleVerify = async (code: string) => {
     const factorId = await getTotpFactorId();
     if (!factorId) {
@@ -58,6 +107,16 @@ export default function MfaVerifyScreen() {
     >
       <Text style={[styles.title, themed.title]}>Verify It&apos;s You</Text>
       <MfaVerifyForm onSubmit={handleVerify} />
+      <Pressable
+        style={[styles.cancel, isLeaving && styles.cancelDisabled]}
+        onPress={handleCancel}
+        disabled={isLeaving}
+        accessibilityRole="button"
+        accessibilityLabel="Cancel and go back to the login screen"
+        testID="mfa-verify-cancel"
+      >
+        <Text style={[styles.cancelText, themed.cancelText]}>Cancel and back to login</Text>
+      </Pressable>
     </KeyboardAvoidingView>
   );
 }
@@ -74,5 +133,19 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     textAlign: "center",
     marginBottom: 24,
+  },
+  cancel: {
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 16,
+  },
+  cancelDisabled: {
+    opacity: 0.5,
+  },
+  cancelText: {
+    color: "#2563eb",
+    fontSize: 15,
+    fontWeight: "600",
   },
 });
