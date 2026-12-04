@@ -7,10 +7,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { router } from "expo-router";
+import { PasswordInput } from "@/src/features/auth/components/PasswordInput";
 import { useSession } from "@/src/features/auth/hooks/useSession";
 import { signOut, verifyPassword } from "@/src/features/auth/services/auth.service";
 import { deleteOwnAccount } from "@/src/features/members/services/myProfile.service";
@@ -106,11 +106,10 @@ export default function DeleteAccountScreen() {
       </Text>
 
       <Text style={[styles.label, themed.label]}>Password</Text>
-      <TextInput
+      <PasswordInput
         style={[styles.input, themed.input]}
         value={password}
         onChangeText={setPassword}
-        secureTextEntry
         autoComplete="current-password"
         editable={!isSubmitting}
         placeholderTextColor={colors.textMuted}

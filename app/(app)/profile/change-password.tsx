@@ -7,9 +7,9 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
 } from "react-native";
 import { router } from "expo-router";
+import { PasswordInput } from "@/src/features/auth/components/PasswordInput";
 import { supabase } from "@/src/lib/supabase";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
@@ -92,11 +92,10 @@ export default function ChangePasswordScreen() {
       <Text style={[styles.title, themed.title]}>Change Password</Text>
 
       <Text style={[styles.label, themed.label]}>New Password</Text>
-      <TextInput
+      <PasswordInput
         style={[styles.input, themed.input]}
         value={password}
         onChangeText={setPassword}
-        secureTextEntry
         autoComplete="new-password"
         editable={!isSubmitting}
         placeholderTextColor={colors.textMuted}
@@ -104,11 +103,10 @@ export default function ChangePasswordScreen() {
       />
 
       <Text style={[styles.label, themed.label]}>Confirm New Password</Text>
-      <TextInput
+      <PasswordInput
         style={[styles.input, themed.input]}
         value={confirmPassword}
         onChangeText={setConfirmPassword}
-        secureTextEntry
         autoComplete="new-password"
         editable={!isSubmitting}
         placeholderTextColor={colors.textMuted}

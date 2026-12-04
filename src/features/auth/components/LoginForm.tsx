@@ -11,6 +11,7 @@ import {
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 import { FORGOT_PASSWORD_FALLBACK_MESSAGE, getResetPasswordUrl } from "../forgotPassword";
+import { PasswordInput } from "./PasswordInput";
 
 interface LoginFormProps {
   onSubmit: (email: string, password: string) => Promise<void>;
@@ -80,11 +81,10 @@ export function LoginForm({ onSubmit }: LoginFormProps) {
       />
 
       <Text style={[styles.label, themed.label]}>Password</Text>
-      <TextInput
+      <PasswordInput
         style={[styles.input, themed.input]}
         value={password}
         onChangeText={setPassword}
-        secureTextEntry
         autoComplete="password"
         editable={!isSubmitting}
         placeholderTextColor={colors.textMuted}
