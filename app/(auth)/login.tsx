@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Image, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
+import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { LoginForm } from "@/src/features/auth/components/LoginForm";
 import { consumeSessionExpiredNotice, SESSION_EXPIRED_MESSAGE } from "@/src/features/auth/sessionExpiredNotice";
@@ -53,7 +53,14 @@ export default function LoginScreen() {
       style={[styles.container, themed.container]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <View style={styles.content}>
+      {/* FP-303: scrolls so the fields and Sign In can always be reached above
+          the keyboard; "handled" lets Sign In and Forgot password work on the
+          first tap with the keyboard open. */}
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.logoBlock}>
           <Text style={[styles.poweredBy, themed.poweredBy]}>Powered by:</Text>
           <Image
@@ -67,7 +74,7 @@ export default function LoginScreen() {
           <Text style={[styles.notice, themed.notice]}>{SESSION_EXPIRED_MESSAGE}</Text>
         )}
         <LoginForm onSubmit={isNavigating ? async () => {} : handleSubmit} />
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -78,10 +85,15 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff",
   },
   content: {
-    flex: 1,
+    // FP-303: flexGrow keeps the content centered when it fits; the bottom
+    // runway lets Forgot password rise above the keyboard (same idea as the
+    // FP-203 runway on change-password, with a smaller value).
+    flexGrow: 1,
     justifyContent: "center",
+    alignItems: "center",
     paddingHorizontal: 24,
-    alignItems: "center",           // add this
+    paddingVertical: 24,
+    paddingBottom: 120,
   },
   logoBlock: {
     alignItems: "flex-start",
