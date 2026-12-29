@@ -27,6 +27,8 @@ import {
   validateLocationAddress,
 } from "@/src/features/events/utils";
 import { listEventTypes } from "@/src/features/event-types/services/eventTypes.service";
+import { fetchTenantSettings } from "@/src/features/tenant/services/tenant.service";
+import { feedbackFieldForEdit, showFeedbackSwitch } from "@/src/features/events/feedbackSwitch";
 import {
   createEventTaskAssignment,
   deleteEventTaskAssignment,
@@ -401,6 +403,16 @@ export default function EditEventScreen() {
   );
   // DIP-FP-189-adj-1: mirrors web's EventForm.tsx "Guests Allowed" checkbox.
   const [guestsAllowed, setGuestsAllowed] = useState(initialEvent.guests_allowed ?? false);
+  const initialFeedbackEnabled = initialEvent.feedback_enabled ?? true;
+  const [feedbackEnabled, setFeedbackEnabled] = useState(initialFeedbackEnabled);
+  // FP-335: the community switch. Stays false (switch hidden, nothing sent) on
+  // an older server or a failed call.
+  const [communityFeedbackEnabled, setCommunityFeedbackEnabled] = useState(false);
+  useEffect(() => {
+    fetchTenantSettings()
+      .then((settings) => setCommunityFeedbackEnabled(settings.feedback_enabled === true))
+      .catch(() => {});
+  }, []);
   const [meetingMode, setMeetingMode] = useState<"none" | "zoom" | "other">(
     initialEvent.online_meeting_resource_id ? "zoom" : initialEvent.online_meeting_url ? "other" : "none"
   );
@@ -542,6 +554,7 @@ export default function EditEventScreen() {
   // derivation exists solely to gate the new Guests Allowed Switch below,
   // mirroring create.tsx's exact check.
   const isAnnouncement = eventTypes.find((t) => t.id === eventTypeId)?.system_key === "ANNOUNCEMENT";
+  const showFeedback = showFeedbackSwitch({ communityFeedbackEnabled, isAnnouncement });
 
   useEffect(() => {
     if (!initialEvent.online_meeting_resource_id) return;
@@ -653,6 +666,7 @@ export default function EditEventScreen() {
         talkId: talkId ?? null,
         rsvpClosureDays: rsvpClosureDays.trim() ? Number(rsvpClosureDays.trim()) : null,
         guestsAllowed,
+        ...feedbackFieldForEdit({ show: showFeedback, value: feedbackEnabled, initial: initialFeedbackEnabled }),
       });
 
       // DIP-FP-161-3-task-wiring: task assignments are a separate resource
@@ -865,6 +879,21 @@ export default function EditEventScreen() {
           />
         </View>
       )}
+
+      {showFeedback ? (
+        <View style={styles.switchRow}>
+          <Text style={[styles.label, themed.label, styles.switchLabel]}>
+            Ask for feedback after this event{" "}
+            <Text style={[styles.switchCaption, themed.switchCaption]}>(members can rate and comment after it)</Text>
+          </Text>
+          <Switch
+            value={feedbackEnabled}
+            onValueChange={setFeedbackEnabled}
+            disabled={isSubmitting}
+            testID="edit-event-feedback"
+          />
+        </View>
+      ) : null}
 
       <Text style={[styles.label, themed.label]}>Location Name</Text>
       <TextInput

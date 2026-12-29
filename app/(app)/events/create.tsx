@@ -25,6 +25,8 @@ import {
 import { notifyEventsRefreshed } from "@/src/features/events/eventListRefreshSignal";
 import { LOCATION_ADDRESS_MAX_LENGTH, validateLocationAddress } from "@/src/features/events/utils";
 import { listEventTypes } from "@/src/features/event-types/services/eventTypes.service";
+import { fetchTenantSettings } from "@/src/features/tenant/services/tenant.service";
+import { feedbackFieldForCreate, showFeedbackSwitch } from "@/src/features/events/feedbackSwitch";
 import { createEventTaskAssignment, listTasks } from "@/src/features/tasks/services/tasks.service";
 import { isAlwaysShown } from "@/src/features/tasks/alwaysShown";
 import type { Task } from "@/src/features/tasks/types";
@@ -363,6 +365,15 @@ export default function CreateEventScreen() {
   const [rsvpClosureDays, setRsvpClosureDays] = useState("");
   // DIP-FP-189-adj-1: mirrors web's EventForm.tsx "Guests Allowed" checkbox.
   const [guestsAllowed, setGuestsAllowed] = useState(false);
+  const [feedbackEnabled, setFeedbackEnabled] = useState(true);
+  // FP-335: the community switch. Stays false (switch hidden, nothing sent) on
+  // an older server or a failed call.
+  const [communityFeedbackEnabled, setCommunityFeedbackEnabled] = useState(false);
+  useEffect(() => {
+    fetchTenantSettings()
+      .then((settings) => setCommunityFeedbackEnabled(settings.feedback_enabled === true))
+      .catch(() => {});
+  }, []);
   const [meetingMode, setMeetingMode] = useState<"none" | "zoom" | "other">("none");
   const [onlineMeetingResourceId, setOnlineMeetingResourceId] = useState<string | undefined>(undefined);
   const [onlineMeetingResourceLabel, setOnlineMeetingResourceLabel] = useState<string | undefined>(undefined);
@@ -428,6 +439,7 @@ export default function CreateEventScreen() {
   // doc comment for the note on web's own admin form using `code` for this
   // same check instead).
   const isAnnouncement = eventTypes.find((t) => t.id === eventTypeId)?.system_key === "ANNOUNCEMENT";
+  const showFeedback = showFeedbackSwitch({ communityFeedbackEnabled, isAnnouncement });
 
   const openDateTimePicker = (which: "start" | "end") => {
     const current = (which === "start" ? startDatetime : endDatetime) ?? new Date();
@@ -563,6 +575,7 @@ export default function CreateEventScreen() {
             ...(talkId ? { talkId } : {}),
             ...(rsvpClosureDays.trim() ? { rsvpClosureDays: Number(rsvpClosureDays.trim()) } : {}),
             guestsAllowed,
+            ...feedbackFieldForCreate({ show: showFeedback, value: feedbackEnabled }),
           });
     } catch (err) {
       if (err instanceof ApiError && err.code === "MEETING_RESOURCE_CONFLICT" && err.conflict) {
@@ -818,6 +831,21 @@ export default function CreateEventScreen() {
               testID="create-event-guests-allowed"
             />
           </View>
+
+          {showFeedback ? (
+            <View style={styles.switchRow}>
+              <Text style={[styles.label, themed.label, styles.switchLabel]}>
+                Ask for feedback after this event{" "}
+                <Text style={[styles.switchCaption, themed.switchCaption]}>(members can rate and comment after it)</Text>
+              </Text>
+              <Switch
+                value={feedbackEnabled}
+                onValueChange={setFeedbackEnabled}
+                disabled={isSubmitting}
+                testID="create-event-feedback"
+              />
+            </View>
+          ) : null}
 
           <Text style={[styles.label, themed.label]}>Location Name</Text>
           <TextInput

@@ -18,6 +18,8 @@ export interface TenantSettings {
   rsvp_nudge_days_1: number;
   rsvp_nudge_days_2: number;
   rsvp_nudge_days_3: number;
+  // FP-335: the community feedback switch. Absent on an older server.
+  feedback_enabled?: boolean;
 }
 
 export async function fetchTenantSettings(): Promise<TenantSettings> {

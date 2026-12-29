@@ -22,6 +22,8 @@ export interface PendingSelfReportRow {
   event_start_datetime: string;
   event_end_datetime: string;
   event_location_name: string;
+  // FP-335: effective value (community and event). Absent on an older server.
+  feedback_enabled?: boolean;
 }
 
 // Matches flockpulse-web's SelfReportResponse (POST /api/self-reports success
