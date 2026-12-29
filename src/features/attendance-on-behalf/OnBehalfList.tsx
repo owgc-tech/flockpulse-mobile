@@ -159,49 +159,68 @@ function OnBehalfItem({
   const colors = useThemeColors();
   const [choice, setChoice] = useState<OnBehalfStatus | null>(null);
   const [reason, setReason] = useState("");
-  const [isSaving, setIsSaving] = useState(false);
+  // Which button is saving, so the spinner shows on the one that was tapped.
+  const [saving, setSaving] = useState<OnBehalfStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isClosed, setIsClosed] = useState(false);
 
   const key = rowKey(row);
   const name = `${row.member_first_name} ${row.member_last_name}`;
+  const isSaving = saving !== null;
+  const isConfirmingAbsent = choice === "DID_NOT_ATTEND";
 
-  const handleSave = async () => {
-    if (choice === null) return;
-    const invalid = validateOnBehalfInput(choice, reason);
+  const save = async (status: OnBehalfStatus) => {
+    setChoice(status);
+    const invalid = validateOnBehalfInput(status, reason);
     if (invalid) {
       setError(invalid);
       return;
     }
 
     setError(null);
-    setIsSaving(true);
+    setSaving(status);
     try {
-      await recordAttendanceOnBehalf({ eventId: row.event_id, memberId: row.member_id, status: choice, reason });
+      await recordAttendanceOnBehalf({ eventId: row.event_id, memberId: row.member_id, status, reason });
       onRemove(key);
     } catch (err) {
       setError(onBehalfErrorMessage(err));
       setIsClosed(typeof err === "object" && err !== null && "code" in err && isClosedErrorCode(err.code));
-      setIsSaving(false);
+      setSaving(null);
     }
   };
 
-  const renderChoice = (value: OnBehalfStatus, label: string, a11yLabel: string, testID: string) => {
+  const handleAbsentPress = () => {
+    if (isConfirmingAbsent) {
+      save("DID_NOT_ATTEND");
+      return;
+    }
+    setChoice("DID_NOT_ATTEND");
+    setError(null);
+  };
+
+  const renderChoice = (
+    value: OnBehalfStatus,
+    label: string,
+    a11yLabel: string,
+    testID: string,
+    onPress: () => void
+  ) => {
     const selected = choice === value;
     return (
       <Pressable
         style={[styles.button, themed.outlined, selected && themed.filled]}
-        onPress={() => {
-          setChoice(value);
-          setError(null);
-        }}
+        onPress={onPress}
         disabled={isSaving}
         accessibilityRole="button"
         accessibilityLabel={a11yLabel}
         accessibilityState={{ selected }}
         testID={testID}
       >
-        <Text style={[styles.buttonText, themed.text, selected && themed.filledText]}>{label}</Text>
+        {saving === value ? (
+          <ActivityIndicator color={colors.background} />
+        ) : (
+          <Text style={[styles.buttonText, themed.text, selected && themed.filledText]}>{label}</Text>
+        )}
       </Pressable>
     );
   };
@@ -212,8 +231,16 @@ function OnBehalfItem({
 
       {isClosed ? null : (
         <View style={styles.row}>
-          {renderChoice("ATTENDED", "Attended", `Record ${name} as attended`, `on-behalf-attended-${key}`)}
-          {renderChoice("DID_NOT_ATTEND", "Did Not Attend", `Record ${name} as did not attend`, `on-behalf-absent-${key}`)}
+          {renderChoice("ATTENDED", "Attended", `Record ${name} as attended`, `on-behalf-attended-${key}`, () =>
+            save("ATTENDED")
+          )}
+          {renderChoice(
+            "DID_NOT_ATTEND",
+            isConfirmingAbsent ? "Confirm Did Not Attend" : "Did Not Attend",
+            isConfirmingAbsent ? `Confirm ${name} as did not attend` : `Record ${name} as did not attend`,
+            `on-behalf-absent-${key}`,
+            handleAbsentPress
+          )}
         </View>
       )}
 
@@ -243,22 +270,7 @@ function OnBehalfItem({
         >
           <Text style={[styles.buttonText, themed.text]}>Dismiss</Text>
         </Pressable>
-      ) : (
-        <Pressable
-          style={[styles.wideButton, themed.filled, (choice === null || isSaving) && styles.disabled]}
-          onPress={handleSave}
-          disabled={choice === null || isSaving}
-          accessibilityRole="button"
-          accessibilityLabel={`Save attendance for ${name}`}
-          testID={`on-behalf-save-${key}`}
-        >
-          {isSaving ? (
-            <ActivityIndicator color={colors.background} />
-          ) : (
-            <Text style={[styles.buttonText, themed.filledText]}>Save</Text>
-          )}
-        </Pressable>
-      )}
+      ) : null}
     </View>
   );
 }
@@ -315,6 +327,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingVertical: 12,
     alignItems: "center",
+    justifyContent: "center",
   },
   wideButton: {
     borderRadius: 8,
@@ -326,9 +339,7 @@ const styles = StyleSheet.create({
   buttonText: {
     fontSize: 14,
     fontWeight: "600",
-  },
-  disabled: {
-    opacity: 0.5,
+    textAlign: "center",
   },
   input: {
     borderWidth: 1,
