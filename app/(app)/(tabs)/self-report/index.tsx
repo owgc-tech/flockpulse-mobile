@@ -19,6 +19,7 @@ import { syncSelfReportBadge } from "@/src/features/notifications/services/selfR
 import { consumePendingAcknowledgements } from "@/src/features/self-reports/selfReportRefreshSignal";
 import { selfReportClosedMessage } from "@/src/features/attendance-on-behalf/onBehalf";
 import { ApiError } from "@/src/lib/api";
+import { isFeedbackAsked, isFeedbackOffRefusal } from "@/src/features/events/feedbackSwitch";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 
@@ -188,6 +189,9 @@ function SelfReportItem({
   const [isSubmitting, setIsSubmitting] = useState(false);
   // FP-334: set when the server says there is nothing left to report.
   const [closedMessage, setClosedMessage] = useState<string | null>(null);
+  // FP-335: set when feedback was turned off after this card loaded.
+  const [feedbackOffByServer, setFeedbackOffByServer] = useState(false);
+  const asksFeedback = isFeedbackAsked(item) && !feedbackOffByServer;
 
   const handleSubmit = async () => {
     if (attended === null) return;
@@ -203,11 +207,21 @@ function SelfReportItem({
         item.event_id,
         attended ? "SELF_REPORTED_YES" : "SELF_REPORTED_NO",
         attended
-          ? { feedback: feedback.trim() || undefined, starRating: starRating ?? undefined }
+          ? asksFeedback
+            ? { feedback: feedback.trim() || undefined, starRating: starRating ?? undefined }
+            : {}
           : { reason: reason.trim() }
       );
       onSubmitted();
     } catch (err) {
+      // FP-335: keep the card; the next Submit sends attendance only.
+      if (isFeedbackOffRefusal(err)) {
+        setFeedbackOffByServer(true);
+        setStarRating(null);
+        setFeedback("");
+        setError("Feedback was turned off for this event. Tap Submit again to send your attendance.");
+        return;
+      }
       // No proactive "already self-reported" check — attempt submission and
       // handle the existing error code. FP-334: say so on the card (someone
       // else may have recorded the attendance) instead of silently removing
@@ -281,7 +295,7 @@ function SelfReportItem({
         </Pressable>
       </View>
 
-      {attended === true ? (
+      {attended === true && asksFeedback ? (
         <View style={styles.formSection}>
           <Text style={[styles.label, themed.label]}>Rating</Text>
           <View style={styles.starsRow}>

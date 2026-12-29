@@ -149,6 +149,8 @@ export type EventDetail = Omit<MyEvent, "rsvp_status" | "rsvp_reason"> & {
   // the DIP assumed EventDetail already carried it. The detail screen posts it back
   // to POST /api/events/:id/view so the server records exactly the version just seen.
   version: number;
+  // FP-335: the event's own feedback switch. Absent on an older server.
+  feedback_enabled?: boolean;
 };
 
 // Matches flockpulse-web's RsvpResponse (POST /api/rsvps success body).
@@ -226,6 +228,8 @@ export interface CreateEventInput {
   // Announcement-type events, same reasoning as announcementBody being
   // meaningless for non-Announcement events above.
   guestsAllowed?: boolean;
+  // FP-335: omitted keeps the server default (on).
+  feedbackEnabled?: boolean;
 }
 
 // POST /api/events success response — confirmed live. status is always
@@ -293,6 +297,9 @@ export interface UpdateEventInput {
   // PATCH /api/events/:id, which already destructures and forwards this
   // camelCase field.
   guestsAllowed: boolean;
+  // FP-335: the exception to "always sent": only when changed. Only the event
+  // owner or Admin tier may send it.
+  feedbackEnabled?: boolean;
 }
 
 // PATCH /api/events/:id success response — confirmed live against

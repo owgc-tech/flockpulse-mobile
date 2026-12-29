@@ -14,6 +14,7 @@ import {
   moderationErrorMessage,
   setEntryHidden,
 } from "@/src/features/dashboard/feedbackModeration";
+import { hasRatingCard } from "@/src/features/events/feedbackSwitch";
 import { useSession } from "@/src/features/auth/hooks/useSession";
 import type {
   DashboardEventOption,
@@ -300,14 +301,14 @@ function StatsCards({
     );
   }
 
-  // Not an Announcement event, so attendance/rsvp/rating are guaranteed
-  // present together (confirmed live — web only ever omits them as a group,
-  // in exchange for `announcement`, never partially). Non-null-asserted
+  // Not an Announcement event, so attendance and rsvp are present (web omits
+  // them only in exchange for `announcement`). FP-335: rating is left out when
+  // feedback is off for the event. Attendance and rsvp are non-null-asserted
   // once here rather than at every call site below, same convention already
   // used elsewhere in this codebase (e.g. create.tsx's startDatetime!).
   const attendance = stats.attendance!;
   const rsvp = stats.rsvp!;
-  const rating = stats.rating!;
+  const rating = stats.rating;
 
   const attendancePercent = attendance.percent;
   const attendanceColor =
@@ -317,7 +318,7 @@ function StatsCards({
   const rsvpRate = rsvpTotal > 0 ? rsvp.yes_count / rsvpTotal : 0;
   const rsvpColor = rsvpTotal > 0 ? rateBandColor(colors, rsvpRate) : colors.textMuted;
 
-  const ratingColor = ratingBandColor(colors, rating.rounded);
+  const ratingColor = rating ? ratingBandColor(colors, rating.rounded) : colors.textMuted;
 
   const attendanceMax = Math.max(
     attendance.attended_count,
@@ -327,8 +328,8 @@ function StatsCards({
 
   const rsvpMax = Math.max(rsvp.yes_count, rsvp.no_count, rsvp.tentative_count, rsvp.no_response_count);
 
-  const breakdownByStar = new Map(rating.breakdown.map((entry) => [entry.star, entry.count]));
-  const ratingMax = Math.max(0, ...STAR_ORDER.map((star) => breakdownByStar.get(star) ?? 0));
+  const breakdownByStar = new Map(rating?.breakdown.map((entry) => [entry.star, entry.count]));
+  const ratingMax = rating ? Math.max(0, ...STAR_ORDER.map((star) => breakdownByStar.get(star) ?? 0)) : 0;
 
   return (
     <View style={styles.cards}>
@@ -380,79 +381,81 @@ function StatsCards({
         </View>
       </View>
 
-      <View style={[styles.card, { borderColor: ratingColor + "44" }]}>
-        <View style={[styles.cardHeaderBar, { backgroundColor: ratingColor }]}>
-          <Text style={styles.cardHeaderText}>Rating & Feedback</Text>
-        </View>
-        <View style={[styles.cardBody, { backgroundColor: ratingColor + "1a" }]}>
-          <Text style={[styles.cardStat, { color: ratingColor }]}>
-            {rating.average !== null ? rating.average.toFixed(1) : "—"}
-          </Text>
-          <Text style={[styles.cardMeta, themed.cardMeta]}>
-            {rating.rating_count} rating{rating.rating_count === 1 ? "" : "s"}
-          </Text>
-          <View style={styles.barList}>
-            {STAR_ORDER.map((star) => (
-              <BarRow
-                key={star}
-                label={`${star}★`}
-                count={breakdownByStar.get(star) ?? 0}
-                max={ratingMax}
-                color={starBarColor(colors, star)}
-              />
-            ))}
+      {hasRatingCard(stats) && rating ? (
+        <View style={[styles.card, { borderColor: ratingColor + "44" }]}>
+          <View style={[styles.cardHeaderBar, { backgroundColor: ratingColor }]}>
+            <Text style={styles.cardHeaderText}>Rating & Feedback</Text>
           </View>
-          {rating.feedback.length > 0 ? (
-            <View style={styles.feedbackList}>
-              {rating.feedback.map((entry, index) => {
-                const canModerate = canModerateEntry(moderation.role, entry);
-                const isHidden = canModerate && entry.hidden === true;
-                const isBusy = canModerate && moderation.busyIds.includes(entry.id!);
-                return (
-                  <View key={entry.id ?? index} style={styles.feedbackRow}>
-                    <View style={[styles.feedbackContent, isHidden && styles.feedbackHidden]}>
-                      {entry.star_rating !== null ? (
-                        // DIP-FP-182-mobile-adj-4: same starBarColor() call as
-                        // the Rating card's bar rows above, not a second
-                        // hardcoded color list — guarantees this can't drift out
-                        // of sync with the bar-row colors.
-                        <Text style={[styles.cardMeta, { color: starBarColor(colors, entry.star_rating) }]}>
-                          {"★".repeat(entry.star_rating)}
-                        </Text>
-                      ) : null}
-                      <Text style={[styles.feedbackText, themed.feedbackText]}>{`"${entry.feedback}"`}</Text>
-                    </View>
-                    {canModerate ? (
-                      <View style={styles.moderationRow}>
-                        {isHidden ? <Text style={[styles.hiddenLabel, themed.hiddenLabel]}>Hidden</Text> : null}
-                        <Pressable
-                          style={[styles.moderationButton, isBusy && styles.moderationButtonBusy]}
-                          onPress={() => moderation.onToggle(entry.id!, !isHidden)}
-                          disabled={isBusy}
-                          accessibilityRole="button"
-                          accessibilityLabel={isHidden ? "Unhide this comment" : "Hide this comment"}
-                          accessibilityState={{ disabled: isBusy }}
-                        >
-                          <Text style={[styles.moderationButtonText, themed.moderationButtonText]}>
-                            {isHidden ? "Unhide" : "Hide"}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })}
-              {moderation.failure && rating.feedback.some((e) => e.id === moderation.failure?.feedbackId) ? (
-                <Text style={[styles.moderationError, themed.error]} accessibilityLiveRegion="polite">
-                  {moderation.failure.message}
-                </Text>
-              ) : null}
+          <View style={[styles.cardBody, { backgroundColor: ratingColor + "1a" }]}>
+            <Text style={[styles.cardStat, { color: ratingColor }]}>
+              {rating.average !== null ? rating.average.toFixed(1) : "—"}
+            </Text>
+            <Text style={[styles.cardMeta, themed.cardMeta]}>
+              {rating.rating_count} rating{rating.rating_count === 1 ? "" : "s"}
+            </Text>
+            <View style={styles.barList}>
+              {STAR_ORDER.map((star) => (
+                <BarRow
+                  key={star}
+                  label={`${star}★`}
+                  count={breakdownByStar.get(star) ?? 0}
+                  max={ratingMax}
+                  color={starBarColor(colors, star)}
+                />
+              ))}
             </View>
-          ) : (
-            <Text style={[styles.feedbackEmpty, themed.feedbackEmpty]}>No feedback submitted yet.</Text>
-          )}
+            {rating.feedback.length > 0 ? (
+              <View style={styles.feedbackList}>
+                {rating.feedback.map((entry, index) => {
+                  const canModerate = canModerateEntry(moderation.role, entry);
+                  const isHidden = canModerate && entry.hidden === true;
+                  const isBusy = canModerate && moderation.busyIds.includes(entry.id!);
+                  return (
+                    <View key={entry.id ?? index} style={styles.feedbackRow}>
+                      <View style={[styles.feedbackContent, isHidden && styles.feedbackHidden]}>
+                        {entry.star_rating !== null ? (
+                          // DIP-FP-182-mobile-adj-4: same starBarColor() call as
+                          // the Rating card's bar rows above, not a second
+                          // hardcoded color list — guarantees this can't drift out
+                          // of sync with the bar-row colors.
+                          <Text style={[styles.cardMeta, { color: starBarColor(colors, entry.star_rating) }]}>
+                            {"★".repeat(entry.star_rating)}
+                          </Text>
+                        ) : null}
+                        <Text style={[styles.feedbackText, themed.feedbackText]}>{`"${entry.feedback}"`}</Text>
+                      </View>
+                      {canModerate ? (
+                        <View style={styles.moderationRow}>
+                          {isHidden ? <Text style={[styles.hiddenLabel, themed.hiddenLabel]}>Hidden</Text> : null}
+                          <Pressable
+                            style={[styles.moderationButton, isBusy && styles.moderationButtonBusy]}
+                            onPress={() => moderation.onToggle(entry.id!, !isHidden)}
+                            disabled={isBusy}
+                            accessibilityRole="button"
+                            accessibilityLabel={isHidden ? "Unhide this comment" : "Hide this comment"}
+                            accessibilityState={{ disabled: isBusy }}
+                          >
+                            <Text style={[styles.moderationButtonText, themed.moderationButtonText]}>
+                              {isHidden ? "Unhide" : "Hide"}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
+                {moderation.failure && rating.feedback.some((e) => e.id === moderation.failure?.feedbackId) ? (
+                  <Text style={[styles.moderationError, themed.error]} accessibilityLiveRegion="polite">
+                    {moderation.failure.message}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <Text style={[styles.feedbackEmpty, themed.feedbackEmpty]}>No feedback submitted yet.</Text>
+            )}
+          </View>
         </View>
-      </View>
+      ) : null}
     </View>
   );
 }
