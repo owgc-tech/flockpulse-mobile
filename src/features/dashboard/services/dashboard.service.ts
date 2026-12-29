@@ -35,6 +35,22 @@ export async function listEventsForType(eventTypeId: string): Promise<DashboardE
   );
 }
 
-export async function getDashboardStats(eventId: string): Promise<DashboardStats> {
-  return apiFetch<DashboardStats>(`/api/reports/dashboard/stats?event_id=${eventId}`);
+// FP-333: includeHidden only changes the answer for Admin tier.
+export async function getDashboardStats(
+  eventId: string,
+  options?: { includeHidden?: boolean }
+): Promise<DashboardStats> {
+  const includeHidden = options?.includeHidden === true ? "&include_hidden=true" : "";
+  return apiFetch<DashboardStats>(`/api/reports/dashboard/stats?event_id=${eventId}${includeHidden}`);
+}
+
+// FP-333: Admin tier only, enforced server-side.
+export async function setFeedbackHidden(
+  feedbackId: string,
+  hidden: boolean
+): Promise<{ id: string; hidden: boolean; changed: boolean }> {
+  return apiFetch<{ id: string; hidden: boolean; changed: boolean }>(`/api/event-feedback/${feedbackId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ hidden }),
+  });
 }

@@ -6,7 +6,15 @@ import {
   getDefaultDashboard,
   listEventsForType,
   listEventTypes,
+  setFeedbackHidden,
 } from "@/src/features/dashboard/services/dashboard.service";
+import {
+  canModerateEntry,
+  isAdminTierRole,
+  moderationErrorMessage,
+  setEntryHidden,
+} from "@/src/features/dashboard/feedbackModeration";
+import { useSession } from "@/src/features/auth/hooks/useSession";
 import type {
   DashboardEventOption,
   DashboardEventType,
@@ -16,10 +24,11 @@ import type {
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 
-// DIP-FP-182-mobile: no role/visibility branching anywhere in this file —
-// getDefaultDashboard/listEventsForType/getDashboardStats are trusted as-is.
-// A Member and an Admin see different dropdown contents and different
-// defaults purely because the API responses differ for each.
+// DIP-FP-182-mobile: getDefaultDashboard/listEventsForType/getDashboardStats
+// are trusted as-is. A Member and an Admin see different dropdown contents and
+// different defaults purely because the API responses differ for each.
+// FP-333 adds the only role branching here: Admin tier asks for hidden
+// comments and gets Hide/Unhide controls. The server still enforces access.
 
 function formatEventOptionLabel(option: DashboardEventOption): string {
   if (!option.start_datetime) return option.name;
@@ -110,6 +119,8 @@ function getThemedStyles(colors: ThemeColors) {
     optionLabelSelected: { color: colors.accent },
     feedbackText: { color: colors.textSecondary },
     feedbackEmpty: { color: colors.textMuted },
+    hiddenLabel: { color: colors.textSecondary, borderColor: colors.textSecondary },
+    moderationButtonText: { color: colors.accent },
   });
 }
 
@@ -219,7 +230,23 @@ function rsvpHeadline(view: RsvpCycleView, rsvp: DashboardRsvpStats): string {
   }
 }
 
-function StatsCards({ stats, themed }: { stats: DashboardStats; themed: ReturnType<typeof getThemedStyles> }) {
+// FP-333: screen-owned state for the Hide/Unhide controls.
+interface FeedbackModeration {
+  role: unknown;
+  busyIds: string[];
+  failure: { feedbackId: string; message: string } | null;
+  onToggle: (feedbackId: string, hidden: boolean) => void;
+}
+
+function StatsCards({
+  stats,
+  themed,
+  moderation,
+}: {
+  stats: DashboardStats;
+  themed: ReturnType<typeof getThemedStyles>;
+  moderation: FeedbackModeration;
+}) {
   const colors = useThemeColors();
 
   // Resets to "Responded" (index 0) whenever the selected event changes: StatsCards is
@@ -377,20 +404,49 @@ function StatsCards({ stats, themed }: { stats: DashboardStats; themed: ReturnTy
           </View>
           {rating.feedback.length > 0 ? (
             <View style={styles.feedbackList}>
-              {rating.feedback.map((entry, index) => (
-                <View key={index} style={styles.feedbackRow}>
-                  {entry.star_rating !== null ? (
-                    // DIP-FP-182-mobile-adj-4: same starBarColor() call as
-                    // the Rating card's bar rows above, not a second
-                    // hardcoded color list — guarantees this can't drift out
-                    // of sync with the bar-row colors.
-                    <Text style={[styles.cardMeta, { color: starBarColor(colors, entry.star_rating) }]}>
-                      {"★".repeat(entry.star_rating)}
-                    </Text>
-                  ) : null}
-                  <Text style={[styles.feedbackText, themed.feedbackText]}>{`"${entry.feedback}"`}</Text>
-                </View>
-              ))}
+              {rating.feedback.map((entry, index) => {
+                const canModerate = canModerateEntry(moderation.role, entry);
+                const isHidden = canModerate && entry.hidden === true;
+                const isBusy = canModerate && moderation.busyIds.includes(entry.id!);
+                return (
+                  <View key={entry.id ?? index} style={styles.feedbackRow}>
+                    <View style={[styles.feedbackContent, isHidden && styles.feedbackHidden]}>
+                      {entry.star_rating !== null ? (
+                        // DIP-FP-182-mobile-adj-4: same starBarColor() call as
+                        // the Rating card's bar rows above, not a second
+                        // hardcoded color list — guarantees this can't drift out
+                        // of sync with the bar-row colors.
+                        <Text style={[styles.cardMeta, { color: starBarColor(colors, entry.star_rating) }]}>
+                          {"★".repeat(entry.star_rating)}
+                        </Text>
+                      ) : null}
+                      <Text style={[styles.feedbackText, themed.feedbackText]}>{`"${entry.feedback}"`}</Text>
+                    </View>
+                    {canModerate ? (
+                      <View style={styles.moderationRow}>
+                        {isHidden ? <Text style={[styles.hiddenLabel, themed.hiddenLabel]}>Hidden</Text> : null}
+                        <Pressable
+                          style={[styles.moderationButton, isBusy && styles.moderationButtonBusy]}
+                          onPress={() => moderation.onToggle(entry.id!, !isHidden)}
+                          disabled={isBusy}
+                          accessibilityRole="button"
+                          accessibilityLabel={isHidden ? "Unhide this comment" : "Hide this comment"}
+                          accessibilityState={{ disabled: isBusy }}
+                        >
+                          <Text style={[styles.moderationButtonText, themed.moderationButtonText]}>
+                            {isHidden ? "Unhide" : "Hide"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+              {moderation.failure && rating.feedback.some((e) => e.id === moderation.failure?.feedbackId) ? (
+                <Text style={[styles.moderationError, themed.error]} accessibilityLiveRegion="polite">
+                  {moderation.failure.message}
+                </Text>
+              ) : null}
             </View>
           ) : (
             <Text style={[styles.feedbackEmpty, themed.feedbackEmpty]}>No feedback submitted yet.</Text>
@@ -404,6 +460,14 @@ function StatsCards({ stats, themed }: { stats: DashboardStats; themed: ReturnTy
 export default function DashboardScreen() {
   const colors = useThemeColors();
   const themed = useMemo(() => getThemedStyles(colors), [colors]);
+
+  const { session, isLoading: isSessionLoading } = useSession();
+  const role = session?.user.app_metadata?.role;
+  const canModerate = isAdminTierRole(role);
+  const hasSession = session !== null;
+
+  const [busyFeedbackIds, setBusyFeedbackIds] = useState<string[]>([]);
+  const [moderationFailure, setModerationFailure] = useState<FeedbackModeration["failure"]>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -455,7 +519,7 @@ export default function DashboardScreen() {
       // in types.ts) — fetched alongside the Event dropdown's own options.
       const [typeEvents, initialStats] = await Promise.all([
         listEventsForType(defaultDashboard.event_type.id),
-        getDashboardStats(defaultDashboard.event.id),
+        getDashboardStats(defaultDashboard.event.id, { includeHidden: canModerate }),
       ]);
       if (!isMountedRef.current) return;
       setEvents(typeEvents);
@@ -465,17 +529,20 @@ export default function DashboardScreen() {
     } finally {
       if (isMountedRef.current) setIsLoading(false);
     }
-  }, []);
+  }, [canModerate]);
 
+  // FP-333: useSession() starts empty, so wait for it — otherwise the first
+  // fetch would never ask for hidden comments, even for an Admin.
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    if (!isSessionLoading && hasSession) loadDashboard();
+  }, [isSessionLoading, hasSession, loadDashboard]);
 
   const handleSelectEventType = async (eventType: DashboardEventType) => {
     setSelectedEventType(eventType);
     setSelectedEvent(null);
     setStats(null);
     setError(null);
+    setModerationFailure(null);
     setIsLoadingEvents(true);
     try {
       const typeEvents = await listEventsForType(eventType.id);
@@ -484,7 +551,7 @@ export default function DashboardScreen() {
       setSelectedEvent(first);
       if (first) {
         setIsLoadingStats(true);
-        const nextStats = await getDashboardStats(first.id);
+        const nextStats = await getDashboardStats(first.id, { includeHidden: canModerate });
         setStats(nextStats);
       }
     } catch (err) {
@@ -498,14 +565,30 @@ export default function DashboardScreen() {
   const handleSelectEvent = async (event: DashboardEventOption) => {
     setSelectedEvent(event);
     setError(null);
+    setModerationFailure(null);
     setIsLoadingStats(true);
     try {
-      const nextStats = await getDashboardStats(event.id);
+      const nextStats = await getDashboardStats(event.id, { includeHidden: canModerate });
       setStats(nextStats);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load stats for that event.");
     } finally {
       setIsLoadingStats(false);
+    }
+  };
+
+  // FP-333: no refetch on success, so the comment order stays put. The
+  // functional update is a no-op if another event was selected meanwhile.
+  const handleToggleFeedback = async (feedbackId: string, hidden: boolean) => {
+    setModerationFailure(null);
+    setBusyFeedbackIds((ids) => [...ids, feedbackId]);
+    try {
+      await setFeedbackHidden(feedbackId, hidden);
+      setStats((current) => (current ? setEntryHidden(current, feedbackId, hidden) : current));
+    } catch (err) {
+      setModerationFailure({ feedbackId, message: moderationErrorMessage(err) });
+    } finally {
+      setBusyFeedbackIds((ids) => ids.filter((id) => id !== feedbackId));
     }
   };
 
@@ -608,7 +691,11 @@ export default function DashboardScreen() {
       {isLoadingEvents || isLoadingStats ? (
         <ActivityIndicator style={styles.cardsLoading} />
       ) : stats ? (
-        <StatsCards stats={stats} themed={themed} />
+        <StatsCards
+          stats={stats}
+          themed={themed}
+          moderation={{ role, busyIds: busyFeedbackIds, failure: moderationFailure, onToggle: handleToggleFeedback }}
+        />
       ) : null}
     </ScrollView>
     </SwipeableTabScreen>
@@ -774,5 +861,39 @@ const styles = StyleSheet.create({
   feedbackEmpty: {
     fontSize: 13,
     marginTop: 8,
+  },
+  feedbackContent: {
+    gap: 2,
+  },
+  feedbackHidden: {
+    opacity: 0.55,
+  },
+  moderationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  hiddenLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  moderationButton: {
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: "center",
+  },
+  moderationButtonBusy: {
+    opacity: 0.4,
+  },
+  moderationButtonText: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  moderationError: {
+    fontSize: 13,
   },
 });
