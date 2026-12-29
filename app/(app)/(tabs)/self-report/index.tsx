@@ -17,6 +17,7 @@ import { submitSelfReport, listPendingSelfReports } from "@/src/features/self-re
 import type { PendingSelfReportRow } from "@/src/features/self-reports/types";
 import { syncSelfReportBadge } from "@/src/features/notifications/services/selfReportBadge.service";
 import { consumePendingAcknowledgements } from "@/src/features/self-reports/selfReportRefreshSignal";
+import { selfReportClosedMessage } from "@/src/features/attendance-on-behalf/onBehalf";
 import { ApiError } from "@/src/lib/api";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
@@ -185,6 +186,8 @@ function SelfReportItem({
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // FP-334: set when the server says there is nothing left to report.
+  const [closedMessage, setClosedMessage] = useState<string | null>(null);
 
   const handleSubmit = async () => {
     if (attended === null) return;
@@ -206,12 +209,11 @@ function SelfReportItem({
       onSubmitted();
     } catch (err) {
       // No proactive "already self-reported" check — attempt submission and
-      // handle the existing error code gracefully, same precedent as the
-      // retired standalone screen: treated as a soft-success (the card is
-      // gone either way, since it's already resolved server-side), not a
-      // hard error left on-screen.
+      // handle the existing error code. FP-334: say so on the card (someone
+      // else may have recorded the attendance) instead of silently removing
+      // it; "OK" then removes it.
       if (err instanceof ApiError && err.code === "SELF_REPORT_ALREADY_SUBMITTED") {
-        onSubmitted();
+        setClosedMessage(selfReportClosedMessage(err));
         return;
       }
       setError(err instanceof Error ? err.message : "Failed to submit self-report.");
@@ -219,6 +221,25 @@ function SelfReportItem({
       setIsSubmitting(false);
     }
   };
+
+  if (closedMessage) {
+    return (
+      <View style={[styles.card, themed.card]} testID={`self-report-item-${item.event_id}`}>
+        <Text style={[styles.eventName, themed.eventName]}>{item.event_name}</Text>
+        <Text style={[styles.meta, themed.meta]}>{formatEventRange(item.event_start_datetime, item.event_end_datetime)}</Text>
+        <Text style={[styles.meta, themed.meta]}>{item.event_location_name}</Text>
+        <Text style={[styles.meta, themed.label, styles.sectionLabel]}>{closedMessage}</Text>
+        <Pressable
+          style={[styles.submitButton, themed.buttonSelected]}
+          onPress={onSubmitted}
+          accessibilityRole="button"
+          testID={`self-report-closed-ok-${item.event_id}`}
+        >
+          <Text style={[styles.buttonText, styles.buttonTextSelected]}>OK</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.card, themed.card]} testID={`self-report-item-${item.event_id}`}>

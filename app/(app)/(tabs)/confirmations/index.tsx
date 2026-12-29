@@ -7,6 +7,7 @@ import {
 } from "@/src/features/confirmations/services/confirmations.service";
 import { syncConfirmationBadge } from "@/src/features/notifications/services/confirmationBadge.service";
 import type { ConfirmationDecision, PendingConfirmationRow } from "@/src/features/confirmations/types";
+import { OnBehalfList } from "@/src/features/attendance-on-behalf/OnBehalfList";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 
@@ -24,6 +25,10 @@ function getThemedStyles(colors: ThemeColors) {
     status: { color: colors.text },
     error: { color: colors.danger },
     retryButton: { backgroundColor: colors.accent },
+    segments: { backgroundColor: colors.backgroundSecondary },
+    segmentSelected: { backgroundColor: colors.accent },
+    segmentText: { color: colors.text },
+    segmentTextSelected: { color: colors.background },
   });
 }
 
@@ -47,6 +52,14 @@ function formatEventRange(startIso: string, endIso: string): string {
   return `${dateLabel}, ${startTime} – ${endTime}`;
 }
 
+// FP-334: the two views on this tab.
+type ConfirmView = "TO_CONFIRM" | "NOT_REPORTED";
+
+const CONFIRM_VIEWS: { value: ConfirmView; label: string; testID: string }[] = [
+  { value: "TO_CONFIRM", label: "To confirm", testID: "confirm-view-to-confirm" },
+  { value: "NOT_REPORTED", label: "Not reported", testID: "confirm-view-not-reported" },
+];
+
 export default function ConfirmationsScreen() {
   const colors = useThemeColors();
   const themed = useMemo(() => getThemedStyles(colors), [colors]);
@@ -54,6 +67,14 @@ export default function ConfirmationsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<ConfirmView>("TO_CONFIRM");
+  // FP-334: mounted on first selection, then kept, so switching does not refetch.
+  const [hasOpenedNotReported, setHasOpenedNotReported] = useState(false);
+
+  const selectView = (next: ConfirmView) => {
+    setView(next);
+    if (next === "NOT_REPORTED") setHasOpenedNotReported(true);
+  };
 
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setIsRefreshing(true);
@@ -97,33 +118,63 @@ export default function ConfirmationsScreen() {
   return (
     <SwipeableTabScreen>
     <View style={[styles.container, themed.container]}>
-      {isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator />
+      <View style={[styles.segments, themed.segments]}>
+        {CONFIRM_VIEWS.map((option) => {
+          const selected = view === option.value;
+          return (
+            <Pressable
+              key={option.value}
+              style={[styles.segment, selected && themed.segmentSelected]}
+              onPress={() => selectView(option.value)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              testID={option.testID}
+            >
+              <Text style={[styles.segmentText, themed.segmentText, selected && themed.segmentTextSelected]}>
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* FP-334: both views stay mounted (hidden, not removed) so a card's
+          in-progress state survives switching. */}
+      <View style={[styles.view, view !== "TO_CONFIRM" && styles.hidden]}>
+        {isLoading ? (
+          <View style={styles.center}>
+            <ActivityIndicator />
+          </View>
+        ) : error ? (
+          <View style={styles.center}>
+            <Text style={[styles.error, themed.error]}>{error}</Text>
+            <Pressable style={[styles.retryButton, themed.retryButton]} onPress={() => load()} testID="confirmations-retry">
+              <Text style={styles.retryButtonText}>Try Again</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <FlatList
+            contentContainerStyle={styles.listContent}
+            data={items}
+            keyExtractor={(item) => item.self_report_id}
+            refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => load(true)} />}
+            ListEmptyComponent={
+              <View style={styles.center}>
+                <Text style={[styles.empty, themed.empty]}>No pending confirmations</Text>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <ConfirmationItem item={item} onDecision={(decision) => handleDecision(item, decision)} themed={themed} />
+            )}
+          />
+        )}
+      </View>
+
+      {hasOpenedNotReported ? (
+        <View style={[styles.view, view !== "NOT_REPORTED" && styles.hidden]}>
+          <OnBehalfList />
         </View>
-      ) : error ? (
-        <View style={styles.center}>
-          <Text style={[styles.error, themed.error]}>{error}</Text>
-          <Pressable style={[styles.retryButton, themed.retryButton]} onPress={() => load()} testID="confirmations-retry">
-            <Text style={styles.retryButtonText}>Try Again</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <FlatList
-          contentContainerStyle={styles.listContent}
-          data={items}
-          keyExtractor={(item) => item.self_report_id}
-          refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => load(true)} />}
-          ListEmptyComponent={
-            <View style={styles.center}>
-              <Text style={[styles.empty, themed.empty]}>No pending confirmations</Text>
-            </View>
-          }
-          renderItem={({ item }) => (
-            <ConfirmationItem item={item} onDecision={(decision) => handleDecision(item, decision)} themed={themed} />
-          )}
-        />
-      )}
+      ) : null}
     </View>
     </SwipeableTabScreen>
   );
@@ -196,6 +247,30 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#fff",
+  },
+  segments: {
+    flexDirection: "row",
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 4,
+    borderRadius: 10,
+  },
+  segment: {
+    flex: 1,
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 8,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  view: {
+    flex: 1,
+  },
+  hidden: {
+    display: "none",
   },
   listContent: {
     padding: 16,
