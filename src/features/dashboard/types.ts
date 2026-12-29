@@ -48,9 +48,13 @@ export interface DashboardRsvpStats {
 // query's SELECT list never includes member_id or any joined member field),
 // so there is nothing to remove client-side either; this type simply
 // doesn't have the field.
+// FP-333: still no author. `id` and `hidden` are present only for Admin tier
+// asking with include_hidden=true (and never from an older server).
 export interface DashboardFeedbackEntry {
   star_rating: number | null;
   feedback: string;
+  id?: string;
+  hidden?: boolean;
 }
 
 export interface DashboardRatingBreakdownEntry {
