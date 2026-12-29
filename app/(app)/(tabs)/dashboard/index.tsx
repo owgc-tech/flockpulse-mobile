@@ -874,7 +874,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   hiddenLabel: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "600",
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 4,
@@ -890,7 +890,7 @@ const styles = StyleSheet.create({
     opacity: 0.4,
   },
   moderationButtonText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "600",
   },
   moderationError: {
