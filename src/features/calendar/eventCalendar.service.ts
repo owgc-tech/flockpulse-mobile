@@ -10,6 +10,7 @@ import { Platform } from "react-native";
 import type { MyEvent, RsvpStatus } from "@/src/features/events/types";
 import { listMyEvents } from "@/src/features/events/services/events.service";
 import { getCalendarModule, type CalendarModule } from "./calendarModule";
+import { runSerial } from "./calendarQueue";
 import { getAddEventsEnabled, setAddEventsEnabled } from "./calendarSettings.service";
 import { getEventEntry, removeEventEntry, setEventEntry } from "./calendarEntries.store";
 import {
@@ -19,19 +20,11 @@ import {
   rsvpCalendarAction,
 } from "./eventEntries";
 
-let queue: Promise<unknown> = Promise.resolve();
-
-function runSerial<T>(task: () => Promise<T>): Promise<T> {
-  const next = queue.then(task, task);
-  queue = next.catch(() => undefined);
-  return next;
-}
-
 function warn(message: string, err?: unknown) {
   console.warn(`[calendar] ${message}`, err ?? "");
 }
 
-async function hasCalendarPermission(Cal: CalendarModule): Promise<boolean> {
+export async function hasCalendarPermission(Cal: CalendarModule): Promise<boolean> {
   try {
     return (await Cal.getCalendarPermissions()).granted;
   } catch (err) {
@@ -41,7 +34,7 @@ async function hasCalendarPermission(Cal: CalendarModule): Promise<boolean> {
 }
 
 /** iPhone: the default calendar for new events. Android: primary writable, else first writable. */
-async function getTargetCalendar(Cal: CalendarModule) {
+export async function getTargetCalendar(Cal: CalendarModule) {
   try {
     if (Platform.OS === "ios") return Cal.getDefaultCalendarSync();
     const calendars = await Cal.getCalendars();
