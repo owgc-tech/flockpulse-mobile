@@ -3,7 +3,7 @@
     "name": "FlockPulse",
     "slug": "flockpulse-mobile",
     "scheme": "flockpulse",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -25,7 +25,9 @@
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.USE_BIOMETRIC",
-        "android.permission.USE_FINGERPRINT"
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
       ],
       "blockedPermissions": [
         "android.permission.SCHEDULE_EXACT_ALARM",
@@ -42,6 +44,13 @@
       "expo-router",
       "expo-secure-store",
       "expo-notifications",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Allow $(PRODUCT_NAME) to add the events you accept to your calendar and keep them up to date.",
+          "remindersPermission": "Allow $(PRODUCT_NAME) to add the tasks you commit to as reminders."
+        }
+      ],
       "expo-system-ui",
       [
         "expo-local-authentication",
@@ -67,7 +76,7 @@
       }
     },
     "runtimeVersion": {
-      "policy": "sdkVersion"
+      "policy": "appVersion"
     },
     "updates": {
       "url": "https://u.expo.dev/2465cd50-7ba1-469c-9d7b-ffed8c80cfd4",

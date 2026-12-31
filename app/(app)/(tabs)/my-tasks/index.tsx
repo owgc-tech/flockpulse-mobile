@@ -7,6 +7,7 @@ import { listMyTaskAssignments, submitTaskAssignmentResponse } from "@/src/featu
 import { TaskResponsePills } from "@/src/features/tasks/components/TaskResponsePills";
 import { syncMyTasksBadge } from "@/src/features/notifications/services/myTasksBadge.service";
 import type { MyTaskAssignment, TaskResponseStatus } from "@/src/features/tasks/types";
+import { applyTaskResponseToCalendar } from "@/src/features/calendar/taskCalendar.service";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 
@@ -99,6 +100,9 @@ export default function MyTasksScreen() {
     try {
       const result = await submitTaskAssignmentResponse(item.id, status);
       setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, my_response: result.status } : i)));
+      // FP-342: Reminders / calendar task entry (only when its switch is on).
+      // Fire-and-forget: the response never waits for or fails because of it.
+      void applyTaskResponseToCalendar({ ...item, my_response: result.status }, result.status);
       syncMyTasksBadge().catch((err) => {
         console.warn("Failed to sync My Tasks badge:", err);
       });
