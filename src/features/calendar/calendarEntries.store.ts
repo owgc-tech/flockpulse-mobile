@@ -6,6 +6,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 // tasks use separate keys so a task action can never reach an event entry.
 const EVENT_ENTRIES_KEY = "calendar_event_entries";
 const TASK_ENTRIES_KEY = "calendar_task_entries";
+// iPhone only: the "Task: …" calendar entry added next to the Reminder, so
+// committed tasks also reach Google Calendar. Its own key keeps the
+// existing Reminders links exactly as they are.
+const TASK_CALENDAR_ENTRIES_KEY = "calendar_task_calendar_entries";
 
 // FP-343: optional fields shared by event and task links.
 interface LinkTracking {
@@ -77,3 +81,21 @@ export const listTaskEntries = taskStore.list;
 export const getTaskEntry = taskStore.get;
 export const setTaskEntry = taskStore.set;
 export const removeTaskEntry = taskStore.remove;
+
+const taskCalendarStore = createEntryStore<TaskEntryLink>(TASK_CALENDAR_ENTRIES_KEY);
+
+export type TaskEntryStore = typeof taskStore;
+
+/**
+ * Where a committed task goes on this platform, one store per place.
+ * iPhone: the Reminder (main task store) and a "Task: …" calendar entry.
+ * Android: the "Task: …" calendar entry only (main task store).
+ */
+export function taskTargets(platformOS: string): { store: TaskEntryStore; kind: TaskEntryLink["kind"] }[] {
+  return platformOS === "ios"
+    ? [
+        { store: taskStore, kind: "reminder" },
+        { store: taskCalendarStore, kind: "event" },
+      ]
+    : [{ store: taskStore, kind: "event" }];
+}

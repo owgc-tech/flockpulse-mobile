@@ -18,17 +18,21 @@ import { runSerial } from "./calendarQueue";
 import { getAddEventsEnabled, getAddTasksEnabled } from "./calendarSettings.service";
 import {
   listEventEntries,
-  listTaskEntries,
   removeEventEntry,
-  removeTaskEntry,
   setEventEntry,
-  setTaskEntry,
   type CalendarEntryLink,
   type TaskEntryLink,
+  type TaskEntryStore,
 } from "./calendarEntries.store";
 import { getCurrentUserId, isOwnLink } from "./currentUser";
 import { hasCalendarPermission, removeEntry } from "./eventCalendar.service";
-import { canWrite, removeTaskEntryFromPhone } from "./taskCalendar.service";
+import {
+  backfillTaskCalendarEntriesOnce,
+  canWriteTarget,
+  currentTaskTargets,
+  removeTaskEntryFromPhone,
+  type TaskTarget,
+} from "./taskCalendar.service";
 import { buildEventEntryDetails, eventSnapshot } from "./eventEntries";
 import { buildTaskCalendarDetails, buildTaskReminderDetails } from "./taskEntries";
 import { eventGoneFromDetail, planEventEntry, planTaskEntry, taskSnapshotFor, type DetailCheck } from "./reconcilePlan";
@@ -52,6 +56,8 @@ class Run {
   private details = new Map<string, DetailCheck>();
   /** Events this run found cancelled or gone; their task entries go too. */
   goneEvents = new Set<string>();
+  /** Missing-task answers, shared by a task's Reminder and calendar entry. */
+  taskConfirmations = new Map<string, boolean>();
 
   canConfirm(): boolean {
     return this.confirmCalls < MAX_CONFIRM_CALLS;
@@ -123,14 +129,14 @@ async function reconcileEvents(events: MyEvent[], userId: string | null, run: Ru
   }
 }
 
-async function updateTaskEntry(assignmentId: string, link: TaskEntryLink, a: MyTaskAssignment) {
+async function updateTaskEntry(store: TaskEntryStore, assignmentId: string, link: TaskEntryLink, a: MyTaskAssignment) {
   if (link.kind === "reminder") {
     const Legacy = getLegacyCalendarModule();
     if (!Legacy) return;
     try {
       await Legacy.getReminderAsync(link.entryId);
     } catch {
-      await setTaskEntry(assignmentId, { ...link, gone: true });
+      await store.set(assignmentId, { ...link, gone: true });
       return;
     }
     await Legacy.updateReminderAsync(link.entryId, buildTaskReminderDetails(a));
@@ -141,17 +147,19 @@ async function updateTaskEntry(assignmentId: string, link: TaskEntryLink, a: MyT
     try {
       entry = await Cal.ExpoCalendarEvent.get(link.entryId);
     } catch {
-      await setTaskEntry(assignmentId, { ...link, gone: true });
+      await store.set(assignmentId, { ...link, gone: true });
       return;
     }
     await entry.update(buildTaskCalendarDetails(a));
   }
-  await setTaskEntry(assignmentId, { ...link, snapshot: taskSnapshotFor(link, a), end: a.end_datetime });
+  await store.set(assignmentId, { ...link, snapshot: taskSnapshotFor(link, a), end: a.end_datetime });
 }
 
 /** For a task missing from tasks/mine: true = delete, false = keep, null = over the cap. */
 async function confirmTaskGone(link: TaskEntryLink, assignmentId: string, run: Run): Promise<boolean | null> {
   if (run.goneEvents.has(link.eventId)) return true;
+  const cached = run.taskConfirmations.get(assignmentId);
+  if (cached !== undefined) return cached;
   const detail = await run.eventDetail(link.eventId);
   if (detail === null) return null;
   if (eventGoneFromDetail(detail)) {
@@ -160,23 +168,33 @@ async function confirmTaskGone(link: TaskEntryLink, assignmentId: string, run: R
   }
   if (!run.canConfirm()) return null;
   run.confirmCalls++;
+  let result: boolean;
   try {
     const rows = await listEventTaskAssignments(link.eventId);
-    if (!rows.some((r) => r.id === assignmentId)) return true;
-    warn("task missing from My Tasks but still on the event; entry kept");
-    return false;
+    result = !rows.some((r) => r.id === assignmentId);
+    if (!result) warn("task missing from My Tasks but still on the event; entry kept");
   } catch (err) {
     warn("could not confirm a missing task; will retry", err);
     return false;
   }
+  run.taskConfirmations.set(assignmentId, result);
+  return result;
 }
 
 async function reconcileTasks(userId: string | null, run: Run): Promise<void> {
   if (!(await getAddTasksEnabled())) return;
-  const links = await listTaskEntries();
-  const own = Object.entries(links).filter(([, l]) => l && typeof l.entryId === "string" && isOwnLink(l, userId));
-  if (own.length === 0) return;
-  if (!(await canWrite())) return;
+
+  // Each place a task goes (iPhone: Reminder + calendar entry; Android:
+  // calendar entry) has its own links and is checked on its own.
+  const work: { target: TaskTarget; own: [string, TaskEntryLink][] }[] = [];
+  for (const target of currentTaskTargets()) {
+    const links = await target.store.list();
+    const own = Object.entries(links).filter(([, l]) => l && typeof l.entryId === "string" && isOwnLink(l, userId));
+    if (own.length === 0) continue;
+    if (!(await canWriteTarget(target.kind))) continue;
+    work.push({ target, own });
+  }
+  if (work.length === 0) return;
 
   let assignments: MyTaskAssignment[];
   try {
@@ -187,23 +205,25 @@ async function reconcileTasks(userId: string | null, run: Run): Promise<void> {
   }
   const byId = new Map(assignments.map((a) => [a.id, a]));
 
-  for (const [assignmentId, link] of own) {
-    try {
-      const a = byId.get(assignmentId);
-      let plan = planTaskEntry(link, a);
-      if (run.goneEvents.has(link.eventId) && plan !== "forget") plan = "delete";
-      if (plan === "forget") {
-        await removeTaskEntry(assignmentId);
-      } else if (plan === "delete") {
-        await removeTaskEntryFromPhone(assignmentId, link);
-      } else if (plan === "update" && a) {
-        await updateTaskEntry(assignmentId, link, a);
-      } else if (plan === "confirm") {
-        const gone = await confirmTaskGone(link, assignmentId, run);
-        if (gone) await removeTaskEntryFromPhone(assignmentId, link);
+  for (const { target, own } of work) {
+    for (const [assignmentId, link] of own) {
+      try {
+        const a = byId.get(assignmentId);
+        let plan = planTaskEntry(link, a);
+        if (run.goneEvents.has(link.eventId) && plan !== "forget") plan = "delete";
+        if (plan === "forget") {
+          await target.store.remove(assignmentId);
+        } else if (plan === "delete") {
+          await removeTaskEntryFromPhone(target.store, assignmentId, link);
+        } else if (plan === "update" && a) {
+          await updateTaskEntry(target.store, assignmentId, link, a);
+        } else if (plan === "confirm") {
+          const gone = await confirmTaskGone(link, assignmentId, run);
+          if (gone) await removeTaskEntryFromPhone(target.store, assignmentId, link);
+        }
+      } catch (err) {
+        warn("could not check a task entry; will retry", err);
       }
-    } catch (err) {
-      warn("could not check a task entry; will retry", err);
     }
   }
 }
@@ -215,5 +235,8 @@ export function reconcileCalendarEntries(events: MyEvent[]): Promise<void> {
     const run = new Run();
     await reconcileEvents(events, userId, run);
     await reconcileTasks(userId, run);
-  }).catch((err) => warn("calendar check failed", err));
+  })
+    .catch((err) => warn("calendar check failed", err))
+    // Outside the queue: it queues its own work.
+    .then(() => backfillTaskCalendarEntriesOnce());
 }

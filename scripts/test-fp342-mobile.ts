@@ -205,10 +205,80 @@ const flush = () => new Promise((r) => setTimeout(r, 60));
 
   reset(); s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
   storage.set("calendar_event_entries", JSON.stringify({ e1: { entryId: "event-entry", calendarId: "x" } }));
+  calEntries.set("event-entry", { calendarId: "x", details: { title: "Community Assembly" } });
   await s.applyTaskResponseToCalendar(asg(), "COMMITTED");
   await s.applyTaskResponseToCalendar(asg(), "REFUSED");
   check("event entry map untouched by task calls", JSON.parse(storage.get("calendar_event_entries")!).e1?.entryId === "event-entry");
-  check("no calendar entry deleted by task calls (iPhone)", calDeletes === 0);
+  check("the event's own calendar entry is never deleted by task calls (iPhone)", calEntries.has("event-entry"));
+
+  console.log('iPhone "Task: …" calendar entries (Dec 31 correction)');
+  const taskCal = () => JSON.parse(storage.get("calendar_task_calendar_entries") ?? "{}");
+  reset(); s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
+  await s.applyTaskResponseToCalendar(asg(), "COMMITTED");
+  const iosCal = [...calEntries.values()][0];
+  check("iPhone commit: a Reminder and a calendar entry", reminderCreates === 1 && calCreates === 1);
+  check('iPhone calendar entry is "Task: …" in the default calendar', iosCal?.calendarId === "ios-default" && iosCal?.details.title === "Task: Prayer Leader: Community Assembly");
+  check("iPhone calendar link kept under its own key", taskCal().a1?.kind === "event" && taskCal().a1?.eventId === "e1");
+  check("iPhone Reminder link unchanged in the old key", tasks().a1?.kind === "reminder");
+  await s.applyTaskResponseToCalendar(asg(), "COMMITTED");
+  check("iPhone commit again: nothing new", reminderCreates === 1 && calCreates === 1);
+  await s.applyTaskResponseToCalendar(asg(), "REFUSED");
+  check("iPhone refuse: both deleted, both links removed", reminderDeletes === 1 && calDeletes === 1 && !tasks().a1 && !taskCal().a1);
+
+  reset(); s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
+  await Promise.all([s.applyTaskResponseToCalendar(asg(), "COMMITTED"), s.applyTaskResponseToCalendar(asg(), "COMMITTED")]);
+  check("iPhone two commits at once: one of each", reminderCreates === 1 && calCreates === 1);
+
+  reset(); calendarGranted = false; s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
+  threw = false;
+  try { await s.applyTaskResponseToCalendar(asg(), "COMMITTED"); } catch { threw = true; }
+  check("iPhone without calendar access: Reminder only, no throw", !threw && reminderCreates === 1 && calCreates === 0);
+
+  reset(); remindersGranted = false; s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
+  await s.applyTaskResponseToCalendar(asg(), "COMMITTED");
+  check("iPhone without Reminders access: calendar entry only", reminderCreates === 0 && calCreates === 1);
+
+  reset(); s = fresh();
+  myAssignments = [asg({ id: "x", my_response: "COMMITTED" })];
+  check("iPhone enable: on", (await s.enableAddTasks()) === "on");
+  await flush();
+  check("iPhone enable: backfill adds both", reminderCreates === 1 && calCreates === 1);
+  check("iPhone enable: one-time backfill marked done", storage.get("calendar_task_calendar_backfill_done") === "1");
+
+  console.log("one-time backfill for phones that had the switch on already");
+  reset(); s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
+  reminders.set("rem-old", {});
+  storage.set("calendar_task_entries", JSON.stringify({ x: { entryId: "rem-old", kind: "reminder", calendarId: null, eventId: "e1", ownerId: "u1" } }));
+  storage.set("calendar_task_calendar_entries", JSON.stringify({ g: { entryId: "deleted-by-hand", kind: "event", calendarId: "c", eventId: "e1", gone: true, ownerId: "u1" } }));
+  myAssignments = [
+    asg({ id: "x", my_response: "COMMITTED" }),
+    asg({ id: "g", my_response: "COMMITTED" }),
+    asg({ id: "r", my_response: "REFUSED" }),
+  ];
+  await s.backfillTaskCalendarEntriesOnce();
+  check("backfill: calendar entry added for the task that had only a Reminder", calCreates === 1 && !!taskCal().x);
+  check("backfill: no second Reminder", reminderCreates === 1); // the one for "g", which had no Reminder link
+  check("backfill: entry deleted by hand not re-added", taskCal().g?.gone === true);
+  check("backfill: refused task skipped", !taskCal().r && !tasks().r);
+  check("backfill: marked done", storage.get("calendar_task_calendar_backfill_done") === "1");
+  const before = calCreates;
+  await s.backfillTaskCalendarEntriesOnce();
+  check("backfill runs once", calCreates === before);
+
+  reset(); calendarGranted = false; s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
+  myAssignments = [asg({ id: "x", my_response: "COMMITTED" })];
+  await s.backfillTaskCalendarEntriesOnce();
+  check("backfill waits for calendar access (not marked done)", calCreates === 0 && storage.get("calendar_task_calendar_backfill_done") !== "1");
+
+  reset(); storage.set("calendar_add_tasks_enabled", "0"); s = fresh();
+  await s.backfillTaskCalendarEntriesOnce();
+  check("backfill does nothing with the switch off", calCreates === 0 && reminderCreates === 0);
+
+  reset(); platformOS = "android"; s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
+  androidCalendars = [{ id: "g", allowsModifications: true }];
+  myAssignments = [asg({ id: "x", my_response: "COMMITTED" })];
+  await s.backfillTaskCalendarEntriesOnce();
+  check("backfill is iPhone only", calCreates === 0);
 
   console.log("taskCalendar.service.ts — Android");
   reset(); platformOS = "android"; s = fresh(); storage.set("calendar_add_tasks_enabled", "1");
