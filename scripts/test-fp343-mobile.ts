@@ -176,6 +176,8 @@ const taskLinks = () => JSON.parse(storage.get("calendar_task_entries") ?? "{}")
   check("detail 403 -> gone", plan.eventGoneFromDetail({ ok: false, code: "FORBIDDEN_SCOPE", status: 403 }));
   check("detail network error -> not gone", !plan.eventGoneFromDetail({ ok: false }));
   check("detail 500 -> not gone", !plan.eventGoneFromDetail({ ok: false, code: "INTERNAL", status: 500 }));
+  check("detail 403 BILLING_LOCKED -> not gone", !plan.eventGoneFromDetail({ ok: false, code: "BILLING_LOCKED", status: 403 }));
+  check("detail bare 404 without code -> not gone", !plan.eventGoneFromDetail({ ok: false, status: 404 }));
 
   console.log("calendarReconcile.service.ts");
   reset(); storage.set("calendar_add_events_enabled", "0"); storage.set("calendar_add_tasks_enabled", "0");
@@ -221,6 +223,11 @@ const taskLinks = () => JSON.parse(storage.get("calendar_task_entries") ?? "{}")
   detailResult = () => { throw new FakeApiError("FORBIDDEN_SCOPE", 403); };
   await s.reconcileCalendarEntries([]);
   check("missing and detail 403 (removed from invite list): entry deleted", calDeletes === 1);
+
+  reset(); seedEventLink(ev()); s = fresh();
+  detailResult = () => { throw new FakeApiError("BILLING_LOCKED", 403); };
+  await s.reconcileCalendarEntries([]);
+  check("missing and detail 403 BILLING_LOCKED: entry kept", calDeletes === 0 && !!evLinks().e1);
 
   reset(); seedEventLink(ev({ end_datetime: iso(-2 * H) })); s = fresh();
   await s.reconcileCalendarEntries([]);

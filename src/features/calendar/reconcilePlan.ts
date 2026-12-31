@@ -43,8 +43,13 @@ export type DetailCheck =
   | { ok: true; effectiveStatus: string }
   | { ok: false; code?: string; status?: number };
 
-/** Delete only when the server says the event is cancelled, gone (404) or no longer visible (403). */
+/**
+ * Delete only when the server says the event is cancelled, gone (NOT_FOUND)
+ * or no longer visible to this member (FORBIDDEN_SCOPE). Decided on the
+ * error code only: other 403s and 404s (billing gate, a proxy, an old
+ * server's page) are not "event gone".
+ */
 export function eventGoneFromDetail(check: DetailCheck): boolean {
   if (check.ok) return check.effectiveStatus === "CANCELLED";
-  return check.code === "NOT_FOUND" || check.code === "FORBIDDEN_SCOPE" || check.status === 404 || check.status === 403;
+  return check.code === "NOT_FOUND" || check.code === "FORBIDDEN_SCOPE";
 }
