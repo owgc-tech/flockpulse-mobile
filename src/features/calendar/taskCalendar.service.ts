@@ -14,11 +14,13 @@ import { runSerial } from "./calendarQueue";
 import { getAddTasksEnabled, setAddTasksEnabled } from "./calendarSettings.service";
 import { getTaskEntry, removeTaskEntry, setTaskEntry, type TaskEntryLink } from "./calendarEntries.store";
 import { getTargetCalendar, hasCalendarPermission } from "./eventCalendar.service";
+import { getCurrentUserId, isOwnLink } from "./currentUser";
 import {
   buildTaskCalendarDetails,
   buildTaskReminderDetails,
   isTaskCalendarEligible,
   taskCalendarAction,
+  taskSnapshot,
 } from "./taskEntries";
 
 function warn(message: string, err?: unknown) {
@@ -38,20 +40,25 @@ async function hasRemindersPermission(): Promise<boolean> {
   }
 }
 
-async function canWrite(): Promise<boolean> {
+export async function canWrite(): Promise<boolean> {
   if (isIos()) return getLegacyCalendarModule() !== null && (await hasRemindersPermission());
   const Cal = getCalendarModule();
   return Cal !== null && (await hasCalendarPermission(Cal));
 }
 
 async function addTaskEntry(a: MyTaskAssignment): Promise<void> {
+  const ownerId = await getCurrentUserId();
+  const tracking = { end: a.end_datetime, ...(ownerId ? { ownerId } : {}) };
   if (isIos()) {
     const Legacy = getLegacyCalendarModule();
     if (!Legacy) return;
     try {
       // null = the phone's default Reminders list.
-      const id = await Legacy.createReminderAsync(null, buildTaskReminderDetails(a));
-      await setTaskEntry(a.id, { entryId: id, kind: "reminder", calendarId: null, eventId: a.event_id });
+      const details = buildTaskReminderDetails(a);
+      const id = await Legacy.createReminderAsync(null, details);
+      await setTaskEntry(a.id, {
+        entryId: id, kind: "reminder", calendarId: null, eventId: a.event_id, snapshot: taskSnapshot(details), ...tracking,
+      });
     } catch (err) {
       // e.g. no default Reminders list on this iPhone.
       warn("could not add the reminder", err);
@@ -63,14 +70,17 @@ async function addTaskEntry(a: MyTaskAssignment): Promise<void> {
   const calendar = await getTargetCalendar(Cal);
   if (!calendar) return;
   try {
-    const created = await calendar.createEvent(buildTaskCalendarDetails(a));
-    await setTaskEntry(a.id, { entryId: created.id, kind: "event", calendarId: calendar.id, eventId: a.event_id });
+    const details = buildTaskCalendarDetails(a);
+    const created = await calendar.createEvent(details);
+    await setTaskEntry(a.id, {
+      entryId: created.id, kind: "event", calendarId: calendar.id, eventId: a.event_id, snapshot: taskSnapshot(details), ...tracking,
+    });
   } catch (err) {
     warn("could not add the task entry", err);
   }
 }
 
-async function removeTaskEntryFromPhone(assignmentId: string, link: TaskEntryLink): Promise<void> {
+export async function removeTaskEntryFromPhone(assignmentId: string, link: TaskEntryLink): Promise<void> {
   try {
     if (link.kind === "reminder") {
       const Legacy = getLegacyCalendarModule();
@@ -90,6 +100,8 @@ async function applyNow(a: MyTaskAssignment, response: TaskResponseStatus | null
   if (!(await getAddTasksEnabled())) return;
   if (!(await canWrite())) return;
   const link = await getTaskEntry(a.id);
+  // FP-343: another account's entry on this phone is left alone.
+  if (link && !isOwnLink(link, await getCurrentUserId())) return;
   const action = taskCalendarAction(response, link !== null);
   if (action === "add" && isTaskCalendarEligible(a)) {
     await addTaskEntry(a);

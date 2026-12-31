@@ -7,12 +7,24 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 const EVENT_ENTRIES_KEY = "calendar_event_entries";
 const TASK_ENTRIES_KEY = "calendar_task_entries";
 
-export interface CalendarEntryLink {
+// FP-343: optional fields shared by event and task links.
+interface LinkTracking {
+  /** What the app last wrote (see eventSnapshot / taskSnapshot). */
+  snapshot?: string;
+  /** Event end (ISO) when last written: past events that drop off a list are forgotten, not deleted. */
+  end?: string;
+  /** The entry was deleted by hand: never recreate or update it. */
+  gone?: true;
+  /** Signed-in user (auth id) who made it; another account's links are left alone. */
+  ownerId?: string;
+}
+
+export interface CalendarEntryLink extends LinkTracking {
   entryId: string;
   calendarId: string;
 }
 
-export interface TaskEntryLink {
+export interface TaskEntryLink extends LinkTracking {
   entryId: string;
   /** "reminder" = iPhone Reminders; "event" = Android calendar entry. */
   kind: "reminder" | "event";

@@ -13,8 +13,10 @@ import { getCalendarModule, type CalendarModule } from "./calendarModule";
 import { runSerial } from "./calendarQueue";
 import { getAddEventsEnabled, setAddEventsEnabled } from "./calendarSettings.service";
 import { getEventEntry, removeEventEntry, setEventEntry } from "./calendarEntries.store";
+import { getCurrentUserId, isOwnLink } from "./currentUser";
 import {
   buildEventEntryDetails,
+  eventSnapshot,
   isCalendarEligible,
   pickWritableCalendarId,
   rsvpCalendarAction,
@@ -53,11 +55,19 @@ export async function getTargetCalendar(Cal: CalendarModule) {
 async function addEntry(Cal: CalendarModule, event: MyEvent): Promise<void> {
   const calendar = await getTargetCalendar(Cal);
   if (!calendar) return;
-  const created = await calendar.createEvent(buildEventEntryDetails(event));
-  await setEventEntry(event.id, { entryId: created.id, calendarId: calendar.id });
+  const details = buildEventEntryDetails(event);
+  const created = await calendar.createEvent(details);
+  const ownerId = await getCurrentUserId();
+  await setEventEntry(event.id, {
+    entryId: created.id,
+    calendarId: calendar.id,
+    snapshot: eventSnapshot(details),
+    end: event.end_datetime,
+    ...(ownerId ? { ownerId } : {}),
+  });
 }
 
-async function removeEntry(Cal: CalendarModule, eventId: string, entryId: string): Promise<void> {
+export async function removeEntry(Cal: CalendarModule, eventId: string, entryId: string): Promise<void> {
   try {
     const entry = await Cal.ExpoCalendarEvent.get(entryId);
     await entry.delete();
@@ -75,6 +85,8 @@ async function applyNow(event: MyEvent, status: RsvpStatus | null): Promise<void
   if (!(await hasCalendarPermission(Cal))) return;
 
   const link = await getEventEntry(event.id);
+  // FP-343: another account's entry on this phone is left alone.
+  if (link && !isOwnLink(link, await getCurrentUserId())) return;
   const action = rsvpCalendarAction(status, link !== null);
   if (action === "add" && isCalendarEligible(event)) {
     await addEntry(Cal, event);

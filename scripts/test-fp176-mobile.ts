@@ -70,6 +70,7 @@ const stubs: Record<string, () => unknown> = {
   "expo-calendar": () => fakeCal,
   "react-native": () => ({ Platform: { get OS() { return platformOS; } } }),
   "@react-native-async-storage/async-storage": () => ({ default: asyncStorage, ...asyncStorage }),
+  "@/src/lib/supabase": () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: "u1" } } } }) } } }),
   "@/src/features/events/services/events.service": () => ({ listMyEvents: async () => myEvents }),
 };
 const mod = Module as { _load: (request: string, ...rest: unknown[]) => unknown };

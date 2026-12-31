@@ -58,6 +58,18 @@ export function buildEventEntryDetails(
   };
 }
 
+/** FP-343: what the app writes for this event, to tell later whether FlockPulse's data changed. */
+export function eventSnapshot(details: EventEntryDetails): string {
+  return JSON.stringify([
+    details.title,
+    details.startDate.toISOString(),
+    details.endDate.toISOString(),
+    details.location,
+    details.notes,
+    details.url ?? null,
+  ]);
+}
+
 export type RsvpCalendarAction = "add" | "remove" | "none";
 
 export function rsvpCalendarAction(status: RsvpStatus | null, hasEntry: boolean): RsvpCalendarAction {
