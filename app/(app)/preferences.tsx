@@ -21,8 +21,12 @@ import {
   setAnnouncementReminderOffsetHours,
 } from "@/src/features/notifications/services/reminderSettings.service";
 import { reconcileAnnouncementReminders } from "@/src/features/notifications/services/announcementReminders.service";
-import { getAddEventsEnabled } from "@/src/features/calendar/calendarSettings.service";
 import { disableAddEvents, enableAddEvents } from "@/src/features/calendar/eventCalendar.service";
+import { getAddEventsEnabled, getAddTasksEnabled } from "@/src/features/calendar/calendarSettings.service";
+import { disableAddTasks, enableAddTasks } from "@/src/features/calendar/taskCalendar.service";
+
+const CALENDAR_UNAVAILABLE_MESSAGE =
+  "Your phone's calendar can't be used in this version of FlockPulse. Update the app from the App Store or Play Store.";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 import { useThemePreference, type ThemePreference } from "@/src/theme/ThemePreferenceContext";
@@ -106,7 +110,7 @@ export default function PreferencesScreen() {
       setAddEventsOn(false);
       setCalendarMessage(
         result === "unavailable"
-          ? "Your phone's calendar can't be used in this version of FlockPulse. Update the app from the App Store or Play Store."
+          ? CALENDAR_UNAVAILABLE_MESSAGE
           : "FlockPulse needs calendar access to add events. You can allow it in your phone's Settings.",
       );
     } catch (err) {
@@ -117,15 +121,50 @@ export default function PreferencesScreen() {
     }
   };
 
+  // FP-342: separate switch for committed tasks; same immediate behavior.
+  const [addTasksOn, setAddTasksOn] = useState(false);
+  const [isTasksBusy, setIsTasksBusy] = useState(false);
+  const [tasksMessage, setTasksMessage] = useState<string | null>(null);
+
+  const handleAddTasksChange = async (next: boolean) => {
+    setTasksMessage(null);
+    setIsTasksBusy(true);
+    try {
+      if (!next) {
+        await disableAddTasks();
+        setAddTasksOn(false);
+        return;
+      }
+      setAddTasksOn(true);
+      const result = await enableAddTasks();
+      if (result === "on") return;
+      setAddTasksOn(false);
+      setTasksMessage(
+        result === "unavailable"
+          ? CALENDAR_UNAVAILABLE_MESSAGE
+          : Platform.OS === "ios"
+            ? "FlockPulse needs Reminders access to add tasks. You can allow it in your phone's Settings."
+            : "FlockPulse needs calendar access to add tasks. You can allow it in your phone's Settings.",
+      );
+    } catch (err) {
+      console.warn("[calendar] tasks switch change failed", err);
+      setAddTasksOn(false);
+    } finally {
+      setIsTasksBusy(false);
+    }
+  };
+
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [offsetHours, announcementOffsetHours, calendarOn] = await Promise.all([
+      const [offsetHours, announcementOffsetHours, calendarOn, tasksOn] = await Promise.all([
         getReminderOffsetHours(),
         getAnnouncementReminderOffsetHours(),
         getAddEventsEnabled(),
+        getAddTasksEnabled(),
       ]);
       setAddEventsOn(calendarOn);
+      setAddTasksOn(tasksOn);
       setSlot1Hours(String(offsetHours.slot1Hours));
       setSlot2Hours(String(offsetHours.slot2Hours));
       setAnnouncementSlot1Hours(String(announcementOffsetHours.slot1Hours));
@@ -309,6 +348,27 @@ export default function PreferencesScreen() {
           {calendarMessage}
         </Text>
       ) : null}
+
+      <View style={[styles.switchRow, styles.switchRowSpaced]}>
+        <Text style={[styles.switchLabel, themed.label]}>Add my committed tasks</Text>
+        <Switch
+          value={addTasksOn}
+          onValueChange={handleAddTasksChange}
+          disabled={isTasksBusy}
+          testID="preferences-calendar-tasks"
+          accessibilityLabel="Add my committed tasks"
+        />
+      </View>
+      <Text style={[styles.helperText, themed.helperText]}>
+        {Platform.OS === "ios"
+          ? "Committed tasks go to your Reminders."
+          : 'Committed tasks go to your calendar as "Task:" entries.'}
+      </Text>
+      {tasksMessage ? (
+        <Text style={[styles.error, themed.error]} testID="preferences-calendar-tasks-message">
+          {tasksMessage}
+        </Text>
+      ) : null}
     </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -416,6 +476,9 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 12,
     marginTop: 4,
+  },
+  switchRowSpaced: {
+    marginTop: 20,
   },
   switchLabel: {
     flex: 1,
