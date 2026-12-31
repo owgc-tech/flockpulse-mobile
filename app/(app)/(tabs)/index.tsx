@@ -18,6 +18,7 @@ import { consumeViewedEventIds } from "@/src/features/events/eventViewedSignal";
 import { EventListItem } from "@/src/features/events/components/EventListItem";
 import { ensureNotificationSetup } from "@/src/features/notifications/services/notifications.service";
 import { reconcileEventReminders } from "@/src/features/notifications/services/reminders.service";
+import { reconcileCalendarEntries } from "@/src/features/calendar/calendarReconcile.service";
 import { reconcileSelfReportReminders } from "@/src/features/notifications/services/selfReportReminders.service";
 import { reconcileAnnouncementReminders } from "@/src/features/notifications/services/announcementReminders.service";
 import { reconcileConfirmationReminders } from "@/src/features/notifications/services/confirmationReminders.service";
@@ -279,6 +280,10 @@ export default function MyEventsScreen() {
       });
       reconcileRsvpNudges(data).catch((err) => {
         console.warn("Failed to reconcile RSVP nudges:", err);
+      });
+      // FP-343: phone calendar / Reminders entries made by the app.
+      reconcileCalendarEntries(data).catch((err) => {
+        console.warn("Failed to reconcile calendar entries:", err);
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load events.");

@@ -51,6 +51,25 @@ export function buildTaskCalendarDetails(a: TaskFields) {
   };
 }
 
+/** FP-343: what the app writes for this task entry, to tell later whether it changed. */
+export function taskSnapshot(details: {
+  title: string;
+  startDate: Date;
+  endDate?: Date;
+  dueDate?: Date;
+  location?: string | null;
+  notes: string;
+}): string {
+  return JSON.stringify([
+    details.title,
+    details.startDate.toISOString(),
+    details.endDate?.toISOString() ?? null,
+    details.dueDate?.toISOString() ?? null,
+    details.location ?? null,
+    details.notes,
+  ]);
+}
+
 export type TaskCalendarAction = "add" | "remove" | "none";
 
 export function taskCalendarAction(response: TaskResponseStatus | null, hasEntry: boolean): TaskCalendarAction {
