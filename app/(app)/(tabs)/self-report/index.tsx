@@ -20,6 +20,7 @@ import { consumePendingAcknowledgements } from "@/src/features/self-reports/self
 import { selfReportClosedMessage } from "@/src/features/attendance-on-behalf/onBehalf";
 import { ApiError } from "@/src/lib/api";
 import { isFeedbackAsked, isFeedbackOffRefusal } from "@/src/features/events/feedbackSwitch";
+import { MyAttendanceList } from "@/src/features/my-attendance/MyAttendanceList";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 
@@ -46,6 +47,10 @@ function getThemedStyles(colors: ThemeColors) {
     announcementBadgeText: { color: colors.accent },
     announcementCta: { color: colors.accent },
     retryButton: { backgroundColor: colors.accent },
+    segments: { backgroundColor: colors.backgroundSecondary },
+    segmentSelected: { backgroundColor: colors.accent },
+    segmentText: { color: colors.text },
+    segmentTextSelected: { color: colors.background },
   });
 }
 
@@ -58,6 +63,14 @@ function formatEventRange(startIso: string, endIso: string): string {
   return `${dateLabel}, ${startTime} – ${endTime}`;
 }
 
+// FP-336: the two views on this tab (same switcher as the Confirm tab).
+type CheckInView = "CHECK_IN" | "MY_ATTENDANCE";
+
+const CHECK_IN_VIEWS: { value: CheckInView; label: string; testID: string }[] = [
+  { value: "CHECK_IN", label: "Check-In", testID: "checkin-view-check-in" },
+  { value: "MY_ATTENDANCE", label: "My Attendance", testID: "checkin-view-my-attendance" },
+];
+
 export default function SelfReportTabScreen() {
   const colors = useThemeColors();
   const themed = useMemo(() => getThemedStyles(colors), [colors]);
@@ -65,6 +78,14 @@ export default function SelfReportTabScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<CheckInView>("CHECK_IN");
+  // FP-336: mounted on first selection, then kept, so switching does not refetch.
+  const [hasOpenedMyAttendance, setHasOpenedMyAttendance] = useState(false);
+
+  const selectView = (next: CheckInView) => {
+    setView(next);
+    if (next === "MY_ATTENDANCE") setHasOpenedMyAttendance(true);
+  };
 
   const load = useCallback(async (isRefresh = false) => {
     if (isRefresh) setIsRefreshing(true);
@@ -127,6 +148,29 @@ export default function SelfReportTabScreen() {
     <SwipeableTabScreen>
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
     <View style={[styles.container, themed.container]}>
+      <View style={[styles.segments, themed.segments]}>
+        {CHECK_IN_VIEWS.map((option) => {
+          const selected = view === option.value;
+          return (
+            <Pressable
+              key={option.value}
+              style={[styles.segment, selected && themed.segmentSelected]}
+              onPress={() => selectView(option.value)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              testID={option.testID}
+            >
+              <Text style={[styles.segmentText, themed.segmentText, selected && themed.segmentTextSelected]}>
+                {option.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* FP-336: both views stay mounted (hidden, not removed) so a card's
+          in-progress answer survives switching. Check-In is unchanged. */}
+      <View style={[styles.view, view !== "CHECK_IN" && styles.hidden]}>
       {isLoading ? (
         <View style={styles.center}>
           <ActivityIndicator />
@@ -159,6 +203,13 @@ export default function SelfReportTabScreen() {
           }
         />
       )}
+      </View>
+
+      {hasOpenedMyAttendance ? (
+        <View style={[styles.view, view !== "MY_ATTENDANCE" && styles.hidden]}>
+          <MyAttendanceList />
+        </View>
+      ) : null}
     </View>
     </KeyboardAvoidingView>
     </SwipeableTabScreen>
@@ -393,6 +444,30 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#fff",
+  },
+  segments: {
+    flexDirection: "row",
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 4,
+    borderRadius: 10,
+  },
+  segment: {
+    flex: 1,
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 8,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  view: {
+    flex: 1,
+  },
+  hidden: {
+    display: "none",
   },
   listContent: {
     padding: 16,
