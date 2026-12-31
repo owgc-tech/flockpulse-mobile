@@ -60,6 +60,7 @@ import type { EventReminderFormation } from "@/src/features/notifications/types"
 import type { EventTaskAssignment, Task } from "@/src/features/tasks/types";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
+import { applyRsvpToCalendar } from "@/src/features/calendar/eventCalendar.service";
 
 // Only the color-bearing keys from `styles` below, recomputed from the
 // current theme at render time — everything structural stays in the static
@@ -756,6 +757,9 @@ function RsvpSection({
       rsvp_status: response.rsvp_status,
       rsvp_reason: response.rsvp_reason,
     });
+    // FP-176: phone calendar entry (only when the Preferences switch is on).
+    // Fire-and-forget: the RSVP never waits for or fails because of it.
+    void applyRsvpToCalendar({ ...event, rsvp_status: response.rsvp_status }, response.rsvp_status);
     listMyEvents()
       .then(notifyEventsRefreshed)
       .catch((err) => console.warn("Failed to refresh events list after RSVP:", err));
