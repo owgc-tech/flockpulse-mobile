@@ -22,3 +22,16 @@ export async function getAddTasksEnabled(): Promise<boolean> {
 export async function setAddTasksEnabled(on: boolean): Promise<void> {
   await AsyncStorage.setItem(ADD_TASKS_KEY, on ? "1" : "0");
 }
+
+// Correction (Dec 31): set once the iPhone "Task: …" calendar entries have
+// been added for tasks committed before that change (or the switch was
+// turned on after it).
+const TASK_CALENDAR_BACKFILL_KEY = "calendar_task_calendar_backfill_done";
+
+export async function getTaskCalendarBackfillDone(): Promise<boolean> {
+  return (await AsyncStorage.getItem(TASK_CALENDAR_BACKFILL_KEY)) === "1";
+}
+
+export async function setTaskCalendarBackfillDone(): Promise<void> {
+  await AsyncStorage.setItem(TASK_CALENDAR_BACKFILL_KEY, "1");
+}

@@ -361,7 +361,7 @@ export default function PreferencesScreen() {
       </View>
       <Text style={[styles.helperText, themed.helperText]}>
         {Platform.OS === "ios"
-          ? "Committed tasks go to your Reminders."
+          ? 'Committed tasks go to your Reminders and to your calendar as "Task:" entries.'
           : 'Committed tasks go to your calendar as "Task:" entries.'}
       </Text>
       {tasksMessage ? (

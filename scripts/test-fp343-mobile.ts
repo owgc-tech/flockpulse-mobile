@@ -112,6 +112,7 @@ function reset() {
   myTasksResult = () => []; eventTasksResult = () => [];
   storage.set("calendar_add_events_enabled", "1");
   storage.set("calendar_add_tasks_enabled", "1");
+  storage.set("calendar_task_calendar_backfill_done", "1"); // one-time backfill tested in test-fp342
 }
 const plan = require(path.join(calDir, "reconcilePlan.ts"));
 const entries = require(path.join(calDir, "eventEntries.ts"));
@@ -295,6 +296,36 @@ const taskLinks = () => JSON.parse(storage.get("calendar_task_entries") ?? "{}")
   myTasksResult = () => [asg({ start_datetime: iso(40 * H) })];
   await s.reconcileCalendarEntries([ev()]);
   check("hand-deleted reminder: marked gone, not recreated", taskLinks().a1?.gone === true && reminders.size === 0);
+
+  console.log('iPhone Reminder + "Task: …" calendar entry (Dec 31 correction)');
+  const calLinks = () => JSON.parse(storage.get("calendar_task_calendar_entries") ?? "{}");
+  function seedIosCalLink(a: any) {
+    calEntries.set("cal-ios", { title: "Task: …" });
+    storage.set("calendar_task_calendar_entries", JSON.stringify({ [a.id]: { entryId: "cal-ios", kind: "event", calendarId: "ios-default", eventId: a.event_id,
+      snapshot: taskEntries.taskSnapshot(taskEntries.buildTaskCalendarDetails(a)), end: a.end_datetime, ownerId: "u1" } }));
+  }
+  reset(); seedTaskLink(asg()); seedIosCalLink(asg()); s = fresh();
+  const mi = asg({ start_datetime: iso(60 * H), end_datetime: iso(61 * H) });
+  myTasksResult = () => [mi];
+  await s.reconcileCalendarEntries([ev()]);
+  check("iPhone moved task: Reminder and calendar entry both updated", remUpdates === 1 && calUpdates === 1
+    && calEntries.get("cal-ios").startDate.toISOString() === mi.start_datetime && calEntries.get("cal-ios").title.startsWith("Task: "));
+
+  reset(); seedTaskLink(asg()); seedIosCalLink(asg()); s = fresh();
+  myTasksResult = () => [asg({ my_response: "REFUSED" })];
+  await s.reconcileCalendarEntries([ev()]);
+  check("iPhone refused elsewhere: both deleted", remDeletes === 1 && calDeletes === 1 && !taskLinks().a1 && !calLinks().a1);
+
+  reset(); seedTaskLink(asg()); seedIosCalLink(asg()); s = fresh();
+  myTasksResult = () => [];
+  eventTasksResult = () => [{ id: "other" }];
+  await s.reconcileCalendarEntries([ev()]);
+  check("iPhone removed task: both deleted after one confirm call", remDeletes === 1 && calDeletes === 1 && assignmentListCalls === 1);
+
+  reset(); seedTaskLink(asg()); seedIosCalLink(asg()); calendarGranted = false; s = fresh();
+  myTasksResult = () => [asg({ my_response: "REFUSED" })];
+  await s.reconcileCalendarEntries([ev()]);
+  check("iPhone without calendar access: Reminder handled, calendar link kept for later", remDeletes === 1 && !!calLinks().a1);
 
   reset(); platformOS = "android"; s = fresh();
   calEntries.set("cal-t", { title: "Task: …" });
