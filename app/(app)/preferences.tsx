@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -20,6 +21,8 @@ import {
   setAnnouncementReminderOffsetHours,
 } from "@/src/features/notifications/services/reminderSettings.service";
 import { reconcileAnnouncementReminders } from "@/src/features/notifications/services/announcementReminders.service";
+import { getAddEventsEnabled } from "@/src/features/calendar/calendarSettings.service";
+import { disableAddEvents, enableAddEvents } from "@/src/features/calendar/eventCalendar.service";
 import { useThemeColors } from "@/src/theme/useThemeColors";
 import type { ThemeColors } from "@/src/theme/colors";
 import { useThemePreference, type ThemePreference } from "@/src/theme/ThemePreferenceContext";
@@ -61,6 +64,7 @@ function getThemedStyles(colors: ThemeColors) {
     segmentButtonActive: { backgroundColor: colors.accent, borderColor: colors.accent },
     segmentButtonText: { color: colors.text },
     segmentButtonTextActive: { color: "#fff" },
+    helperText: { color: colors.textSecondary },
   });
 }
 
@@ -82,13 +86,46 @@ export default function PreferencesScreen() {
   const [announcementSlot1Hours, setAnnouncementSlot1Hours] = useState("");
   const [announcementSlot2Hours, setAnnouncementSlot2Hours] = useState("");
 
+  // FP-176: applies immediately like Appearance (no Save).
+  const [addEventsOn, setAddEventsOn] = useState(false);
+  const [isCalendarBusy, setIsCalendarBusy] = useState(false);
+  const [calendarMessage, setCalendarMessage] = useState<string | null>(null);
+
+  const handleAddEventsChange = async (next: boolean) => {
+    setCalendarMessage(null);
+    setIsCalendarBusy(true);
+    try {
+      if (!next) {
+        await disableAddEvents();
+        setAddEventsOn(false);
+        return;
+      }
+      setAddEventsOn(true);
+      const result = await enableAddEvents();
+      if (result === "on") return;
+      setAddEventsOn(false);
+      setCalendarMessage(
+        result === "unavailable"
+          ? "Your phone's calendar can't be used in this version of FlockPulse. Update the app from the App Store or Play Store."
+          : "FlockPulse needs calendar access to add events. You can allow it in your phone's Settings.",
+      );
+    } catch (err) {
+      console.warn("[calendar] switch change failed", err);
+      setAddEventsOn(false);
+    } finally {
+      setIsCalendarBusy(false);
+    }
+  };
+
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [offsetHours, announcementOffsetHours] = await Promise.all([
+      const [offsetHours, announcementOffsetHours, calendarOn] = await Promise.all([
         getReminderOffsetHours(),
         getAnnouncementReminderOffsetHours(),
+        getAddEventsEnabled(),
       ]);
+      setAddEventsOn(calendarOn);
       setSlot1Hours(String(offsetHours.slot1Hours));
       setSlot2Hours(String(offsetHours.slot2Hours));
       setAnnouncementSlot1Hours(String(announcementOffsetHours.slot1Hours));
@@ -250,6 +287,28 @@ export default function PreferencesScreen() {
           </Pressable>
         ))}
       </View>
+
+      <View style={[styles.divider, themed.divider]} />
+
+      <Text style={[styles.sectionTitle, themed.sectionTitle]}>Calendar</Text>
+      <View style={styles.switchRow}>
+        <Text style={[styles.switchLabel, themed.label]}>Add accepted events to my calendar</Text>
+        <Switch
+          value={addEventsOn}
+          onValueChange={handleAddEventsChange}
+          disabled={isCalendarBusy}
+          testID="preferences-calendar-events"
+          accessibilityLabel="Add accepted events to my calendar"
+        />
+      </View>
+      <Text style={[styles.helperText, themed.helperText]}>
+        Accepted events go to your phone&apos;s main calendar. Tentative and declined events are not added.
+      </Text>
+      {calendarMessage ? (
+        <Text style={[styles.error, themed.error]} testID="preferences-calendar-message">
+          {calendarMessage}
+        </Text>
+      ) : null}
     </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -350,5 +409,21 @@ const styles = StyleSheet.create({
   },
   segmentButtonTextActive: {
     color: "#fff",
+  },
+  switchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    marginTop: 4,
+  },
+  switchLabel: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  helperText: {
+    fontSize: 13,
+    marginTop: 6,
   },
 });
